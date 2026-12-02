@@ -28,10 +28,12 @@ function solo() {
   return { base: d.endpointBaseUrl, token: d.token }
 }
 
-// --- auth: PIN + passkeys, sessions with a 5-minute interaction window ---
+// --- auth: PIN + passkeys, sessions with a sliding 20-minute activity window ---
 // auth.json holds the PIN, VAPID keys, registered passkeys, push subscriptions.
-// Sessions are random tokens; they die after 5 minutes without USER interaction
-// (the client marks user-triggered requests with x-interactive; polling doesn't count).
+// Sessions are random tokens; they die after IDLE_MS without activity. Requests
+// marked x-interactive slide the window: the client sends it for touches/keys
+// and from its heartbeat while a call is active or a terminal is on screen.
+// Background polling doesn't count. SOLO_REMOTE_IDLE_MS overrides (for testing).
 const AUTH_FILE = path.join(__dirname, 'auth.json')
 let auth
 if (existsSync(AUTH_FILE)) auth = JSON.parse(readFileSync(AUTH_FILE, 'utf8'))
@@ -50,7 +52,7 @@ saveAuth()
 const PUSH_CONTACT = process.env.PUSH_CONTACT || 'mailto:solo-remote@example.com'
 webpush.setVapidDetails(PUSH_CONTACT, auth.vapid.publicKey, auth.vapid.privateKey)
 
-const IDLE_MS = 5 * 60 * 1000
+const IDLE_MS = Number(process.env.SOLO_REMOTE_IDLE_MS) || 20 * 60 * 1000
 const sessions = new Map()   // token -> lastInteractive ms
 function newSession() {
   const t = crypto.randomBytes(32).toString('hex')
@@ -715,6 +717,14 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) return sendLogin(res)
     res.writeHead(401, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ ok: false, error: 'unauthorized' }))
+    return
+  }
+
+  // heartbeat: an x-interactive ping slides the session (done in sessionFrom);
+  // also tells the client the server's idle window so both sides agree
+  if (url.pathname === '/ping') {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: true, data: { idleMs: IDLE_MS } }))
     return
   }
 

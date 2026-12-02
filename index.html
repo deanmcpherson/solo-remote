@@ -549,12 +549,35 @@ const TABS = [
   { key: 'pads', label: 'Pads' },
 ]
 
+// sliding idle window, matched to the server's (it reports IDLE_MS via /ping).
+// Activity = touches/keys, plus — while the page is on screen — an open
+// terminal (output streaming), and an active call (speech either way) at any time
+let IDLE_MS = 20 * 60 * 1000
 let lastUser = Date.now()
+function markActive() { lastUser = Date.now() }
 for (const ev of ['touchstart', 'mousedown', 'keydown', 'scroll']) {
-  addEventListener(ev, () => { lastUser = Date.now() }, { passive: true, capture: true })
+  addEventListener(ev, markActive, { passive: true, capture: true })
 }
-// lock after 5 minutes without user interaction (matches the server's session window)
-setInterval(() => { if (Date.now() - lastUser > 5 * 60 * 1000 && !$('lock').classList.contains('open')) { lastUser = Date.now(); fetch('/logout', { method: 'POST' }).finally(showLock) } }, 30000)
+function sessionBusy() {
+  return (typeof callUI !== 'undefined' && callUI.active) || (document.visibilityState === 'visible' && state.term != null)
+}
+let lastBeat = 0
+function heartbeat() {
+  if (sessionBusy()) markActive()
+  if ($('lock').classList.contains('open')) return
+  if (Date.now() - lastUser > IDLE_MS) { lastUser = Date.now(); fetch('/logout', { method: 'POST' }).finally(showLock); return }
+  // slide the server session while there's been activity since the last beat
+  if (lastUser > lastBeat && Date.now() - lastBeat > Math.min(60000, IDLE_MS / 3)) {
+    lastBeat = Date.now()
+    fetch('/ping', { headers: { 'x-interactive': '1' } })
+      .then(r => { if (r.status === 401) showLock(); return r.json() })
+      .then(j => { if (j?.data?.idleMs) IDLE_MS = j.data.idleMs })
+      .catch(() => {})
+  }
+}
+setInterval(heartbeat, 5000)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') heartbeat() })
+fetch('/ping').then(r => r.json()).then(j => { if (j?.data?.idleMs) IDLE_MS = j.data.idleMs }).catch(() => {})
 
 async function api(path, opts = {}) {
   if (opts.json) {
@@ -1263,6 +1286,7 @@ async function openXterm(id, name, pid, tee) {
     const ws = new WebSocket(`${proto}://${location.host}/ws-term?pid=${pid}&off=${off}`)
     ws.binaryType = 'arraybuffer'
     ws.onmessage = e => {
+      if (document.visibilityState === 'visible') markActive()
       const buf = new Uint8Array(e.data)
       off += buf.length     // keep the fallback cursor in sync
       term.write(buf)
@@ -2479,6 +2503,7 @@ async function callPoll() {
 }
 
 function callSpeak(text) {
+  markActive()
   callUI.queue.push(text)
   if (!callUI.speaking) callNextUtterance()
 }
@@ -2518,6 +2543,7 @@ function callStartRec() {
   rec.continuous = true
   rec.interimResults = true
   rec.onresult = ev => {
+    markActive()
     let interim = ''
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
       const r = ev.results[i]
