@@ -2415,9 +2415,11 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition
 
 function callBtnHTML(id, pid, name) {
   const on = callUI.active && callUI.procId === id
-  return `<button class="act small" id="callbtn" onclick="${on ? 'callEnd()' : `callStart(${id},${pid},'${esc(name).replace(/'/g, '&#39;')}')`}">${on ? 'end call' : 'call'}</button>`
+  return `<button class="act small" id="callbtn" data-pid="${pid}" data-name="${esc(name)}" onclick="${on ? 'callEnd()' : `callStart(${id},${pid},'${esc(name).replace(/'/g, '&#39;')}')`}">${on ? 'end call' : 'call'}</button>`
 }
 function callRender() {
+  const b = $('callbtn')
+  if (b && state.term != null) b.outerHTML = callBtnHTML(state.term, Number(b.dataset.pid), b.dataset.name)
   const bar = $('callbar')
   if (!bar) return
   bar.className = callUI.active ? 'on ' + callUI.phase : ''
@@ -2432,8 +2434,6 @@ function callRender() {
     </span>
     ${callUI.speaking ? '<button onclick="callSkip()" title="skip">⏭</button>' : ''}
     <button class="end" onclick="callEnd()" title="end call">✕</button>`
-  const b = $('callbtn')
-  if (b && state.term != null) b.outerHTML = callBtnHTML(state.term, callUI.pid, callUI.name)
 }
 function callOpen() {
   if (!callUI.active || state.term === callUI.procId) return
