@@ -192,20 +192,31 @@
     white-space: pre-wrap; word-break: break-all;
   }
   #term .termbar { flex: none; padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
-  #xterm-wrap { flex: 1; min-height: 0; overflow: hidden; padding: 6px; touch-action: none; }
+  #xterm-wrap { flex: 1; min-height: 0; overflow: hidden; padding: 6px; touch-action: none;
+    display: flex; flex-direction: column; justify-content: flex-end; }
 
   /* terminal input bar */
   .termbar { border-top: 1px dashed var(--line-soft); padding: 8px 10px 10px; }
-  .termbar .keys { display: flex; gap: 6px; margin-bottom: 8px; }
+  .termbar .keys { display: flex; gap: 4px; margin-bottom: 8px; }
   .termbar .keys button {
-    font: inherit; font-size: 11px; flex: 1; min-height: 34px;
+    font: inherit; font-size: 11px; flex: 1; min-width: 0; min-height: 34px; padding: 0 2px;
     color: var(--fg); background: var(--panel);
     border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer;
   }
+  /* arrows are glyph-only: let them take less room so all four fit */
+  .termbar .keys button.arrow { flex: 0.65; font-size: 13px; }
   .termbar .keys button:active { background: var(--fg); color: var(--bg); }
-  .composerow { display: flex; gap: 6px; }
-  .composerow input {
-    flex: 1; font: inherit; font-size: 16px; min-width: 0;
+  .composerow { display: flex; gap: 6px; align-items: flex-end; }
+  .composerow .attach {
+    font: inherit; min-height: 42px; padding: 0 10px; cursor: pointer;
+    color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  }
+  .composerow .attach svg { vertical-align: -3px; }
+  .composerow .attach.busy { opacity: 0.4; pointer-events: none; }
+  /* multiline composer: starts one row, grows to three, then scrolls */
+  .composerow textarea {
+    flex: 1; font: inherit; font-size: 16px; line-height: 1.3; min-width: 0; width: auto;
+    min-height: 42px; max-height: calc(1.3em * 3 + 22px); resize: none; overflow-y: auto;
     color: var(--fg); background: var(--bg);
     border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px;
   }
@@ -369,6 +380,8 @@
   .mdview table { border-collapse: collapse; margin: .8em 0; }
   .mdview th, .mdview td { border: 1px solid var(--line-soft); padding: 5px 10px; font-size: .9em; }
   .mdview img { max-width: 100%; }
+  .imgview { display: flex; justify-content: center; padding: 8px 0; }
+  .imgview img { max-width: 100%; height: auto; border: 1px solid var(--line-soft); border-radius: var(--radius); }
   .mdview a { color: var(--fg); }
 
   /* syntax highlighting tokens (theme-aware, monochrome-plus-accents) */
@@ -403,6 +416,81 @@
   #editor.open { display: block; }
   #editor .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
   #editor .bar .name { flex: 1; font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* todo list filters */
+  .filterbar { display: flex; gap: 6px; overflow-x: auto; padding: 0 0 8px; scrollbar-width: none; }
+  .filterbar::-webkit-scrollbar { display: none; }
+  .filterbar .chip { padding: 7px 12px; font-size: 12px; }
+  .filterbar select { flex: none; min-width: 0; font-size: 12px; padding: 7px 10px; font-weight: 400; }
+  input[type=search] { font: inherit; font-size: 14px; color: var(--fg); background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 11px 12px; flex: 1; min-width: 120px; -webkit-appearance: none; appearance: none; }
+  .todo-row { align-items: flex-start; }
+  .todo-row .tick { margin-top: 1px; }
+  .todo-main { flex: 1; min-width: 0; cursor: pointer; }
+  .todo-prev { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .todo-sub { display: flex; flex-wrap: wrap; gap: 3px 8px; font-size: 11px; color: var(--muted); margin-top: 4px; align-items: center; }
+  .todo-sub .tag { border: 1px solid var(--line-soft); border-radius: 999px; padding: 0 7px; font-size: 10px; }
+  .badge-blk { color: var(--err); font-weight: 700; }
+  .st { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
+  .st.in_progress { color: var(--warn); font-weight: 700; }
+  .st.backlog { color: var(--faint); }
+  .pri.medium { color: var(--muted); }
+
+  /* todo detail + generic picker */
+  #todoview, #picker { display: none; position: fixed; inset: 0; z-index: 36; background: var(--bg); padding-top: env(safe-area-inset-top); flex-direction: column; }
+  #todoview.open, #picker.open { display: flex; }
+  #todoview .fbody { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 14px 24px; -webkit-user-select: text; user-select: text; }
+  .tv-title { font-family: -apple-system, system-ui, sans-serif; font-size: 19px; font-weight: 700; line-height: 1.3; margin-bottom: 10px; }
+  .tv-title.done { text-decoration: line-through; color: var(--muted); }
+  .tv-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .tv-chips .chip { padding: 6px 10px; font-size: 11px; }
+  .tv-chips .chip.ghost { border-style: dashed; color: var(--muted); }
+  .tv-sect { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 20px 0 8px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line-soft); padding-bottom: 6px; }
+  .tv-sect .act.small { margin-left: auto; }
+  .tv-body .mdview { font-size: 14px; }
+  .tv-body .mdview > :first-child { margin-top: 0; }
+  .tv-none { font-size: 12px; color: var(--faint); padding: 4px 0; }
+  .tv-meta { font-size: 11px; color: var(--faint); margin-top: 20px; line-height: 1.7; word-break: break-all; }
+  .blk-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); margin-bottom: 6px; }
+  .blk-row .tick { width: 18px; height: 18px; font-size: 11px; }
+  .blk-row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; font-size: 13px; }
+  .blk-row .t.done { text-decoration: line-through; color: var(--muted); }
+  .cmt { border-left: 3px solid var(--line); padding: 2px 0 2px 12px; margin-bottom: 16px; }
+  .cmt .who { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+  .cmt .who b { color: var(--fg); }
+  .cmt .mdview { font-size: 13px; max-width: none; }
+  .cmt .mdview > :first-child { margin-top: 0; }
+  .cmt .mdview > :last-child { margin-bottom: 0; }
+  .cmt textarea { min-height: 20vh; font-size: 14px; margin-bottom: 6px; }
+  .cmtbar { flex: none; border-top: 1px dashed var(--line-soft); padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .tv-edit input[type=text], .tv-edit textarea { width: 100%; margin-bottom: 8px; }
+  .tv-edit textarea { min-height: 40vh; font-size: 14px; }
+  .tv-edit .row2 { display: flex; gap: 8px; margin-bottom: 8px; }
+  .tv-edit .row2 select { flex: 1; }
+  #picker .srch { padding: 10px 12px; border-bottom: 1px solid var(--line-soft); display: flex; flex: none; }
+  #picker .fbody { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; }
+  #picker .p-sub { white-space: normal; }
+
+  /* scratchpad editor */
+  #editor .bar .act.small.on { background: var(--fg); color: var(--bg); }
+  #editor .padview { border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 12px 14px; min-height: 40vh; }
+  .pad-tags { font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+
+  /* call mode: floating bar, visible on every screen while a call is active */
+  #callbar { position: fixed; left: 50%; transform: translateX(-50%); z-index: 60;
+    top: calc(env(safe-area-inset-top) + 8px); width: min(560px, calc(100% - 16px));
+    background: var(--panel); color: var(--fg); border: 2px solid var(--line); border-radius: 10px;
+    padding: 8px 10px; display: none; gap: 8px; align-items: center; box-shadow: 0 4px 18px rgba(0,0,0,.25); }
+  #callbar.on { display: flex; }
+  #callbar .cb-meta { flex: 1; min-width: 0; }
+  #callbar .cb-phase { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  #callbar .cb-text { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #callbar button { font: inherit; min-width: 44px; min-height: 44px; border: 1px solid var(--line);
+    border-radius: 22px; background: var(--panel); color: var(--fg); font-size: 18px; }
+  #callbar button.mic.live { background: var(--err); color: #fff; border-color: var(--err); }
+  #callbar button.end { color: var(--err); }
+  #callbar.listening { border-color: var(--err); }
+  #callbar.speaking { border-color: var(--ok); }
 </style>
 </head>
 <body>
@@ -424,6 +512,10 @@
 <div id="lock"></div>
 <div id="fileview"></div>
 <div id="copyview"></div>
+<div id="todoview"></div>
+<div id="picker"></div>
+<div id="callbar"></div>
+
 
 <script>
 const $ = id => document.getElementById(id)
@@ -438,6 +530,7 @@ const ICONS = {
   theme: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg>',
   doc: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
   link: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+  clip: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
   copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
   folder: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
 }
@@ -572,9 +665,26 @@ function renderProjbar() {
   $('projbar').innerHTML =
     `<button class="chip ${state.view === 'home' ? 'on' : ''}" onclick="goHome()">live</button>` +
     state.projects.map(p =>
-      `<button class="chip ${state.view === 'project' && p.id === state.projectId ? 'on' : ''}" onclick="pickProject(${p.id})">${esc(p.displayName || p.name)}</button>`
+      `<button class="chip ${state.view === 'project' && p.id === state.projectId ? 'on' : ''}" onclick="pickProject(${p.id})" oncontextmenu="event.preventDefault();projectMenu(${p.id})">${esc(p.displayName || p.name)}</button>`
     ).join('') + `<button class="chip" onclick="newProject()">+ project</button>`
   $('tabs').style.display = state.view === 'home' ? 'none' : 'flex'
+}
+function projectMenu(id) {
+  const p = state.projects.find(x => x.id === id); if (!p) return
+  showSheet(p.displayName || p.name, [
+    { label: 'rename (display name)…', fn: async () => {
+      const name = prompt('Display name (empty clears):', p.displayName || '')
+      if (name == null) return
+      try { await api(`/api/projects/${id}`, { method: 'PATCH', json: { displayName: name.trim() || null } }); await loadProjects() } catch (e) { alert(e.message) }
+      refresh()
+    } },
+    { label: 'copy link', fn: () => copyText(`solo://proj/${id}`, 'link copied') },
+    { label: 'copy path', fn: () => copyText(p.path || '') },
+    { label: 'remove project from solo', fn: async () => {
+      if (!confirm(`Remove "${p.displayName || p.name}" from Solo? Running processes will be stopped. Files on disk are untouched.`)) return
+      try { await api(`/api/projects/${id}?confirmStopRunning=true`, { method: 'DELETE' }); state.projectId = null; await loadProjects(); goHome() } catch (e) { alert(e.message) }
+    }, danger: true },
+  ])
 }
 function goHome() { state.view = 'home'; state.editingPad = null; renderProjbar(); refresh() }
 function renderTabs() {
@@ -582,7 +692,7 @@ function renderTabs() {
     `<button class="${t.key === state.tab ? 'on' : ''}" onclick="pickTab('${t.key}')">${t.label}</button>`
   ).join('')
 }
-function pickProject(id) { state.view = 'project'; state.projectId = id; state.editingPad = null; state.fileDir = ''; renderProjbar(); refresh() }
+function pickProject(id) { state.view = 'project'; state.projectId = id; state.editingPad = null; state.fileDir = ''; state.todoPages = 1; renderProjbar(); refresh() }
 function pickTab(key) { state.tab = key; state.editingPad = null; renderTabs(); refresh() }
 
 async function newProject() {
@@ -654,7 +764,7 @@ async function lockPasskey() {
 
 /* ---------- settings screen ---------- */
 
-const APP_VERSION = 'v0720-1223'
+const APP_VERSION = 'v1106-todos'
 
 async function openSettings() {
   let info = { passkeys: 0, pushSubs: 0 }
@@ -684,27 +794,50 @@ function closeSettings() { $('settings').classList.remove('open'); $('settings')
 /* ---------- long-press action sheet ---------- */
 
 function showSheet(title, items) {
+  state.sheetItems = items
   $('sheet').innerHTML = `<div class="panel" onclick="event.stopPropagation()">
     <div class="title">${esc(title)}</div>
-    ${items.map((it, i) => `<button class="${it.danger ? 'danger' : ''}" onclick="closeSheet();(${it.fn})()">${esc(it.label)}</button>`).join('')}
+    ${items.map((it, i) => `<button class="${it.danger ? 'danger' : ''}" onclick="sheetPick(${i})">${esc(it.label)}</button>`).join('')}
     <button onclick="closeSheet()">cancel</button>
   </div>`
   $('sheet').classList.add('open')
+}
+function sheetPick(i) {
+  const it = state.sheetItems?.[i]
+  closeSheet()
+  if (!it) return
+  if (typeof it.fn === 'function') it.fn()
+  else (new Function('return (' + it.fn + ')')())()
 }
 function closeSheet() { $('sheet').classList.remove('open'); $('sheet').innerHTML = '' }
 
 function procMenu(id, name, kind, status, projectId, pid) {
   const items = []
-  items.push({ label: 'rename…', fn: `() => renameProc(${id}, '${esc(name)}')` })
-  if (kind === 'agent') items.push({ label: 'resume conversation (new session)', fn: `() => resumeAgent(${projectId}, ${pid || 0})` })
-  if (status === 'running') {
-    items.push({ label: 'restart', fn: `() => api('/api/processes/${id}/restart',{method:'POST'}).then(refresh)` })
-    items.push({ label: 'stop', fn: `() => api('/api/processes/${id}/stop',{method:'POST'}).then(refresh)`, danger: true })
-  } else {
-    items.push({ label: 'start', fn: `() => api('/api/processes/${id}/start',{method:'POST'}).then(refresh)` })
+  items.push({ label: 'rename…', fn: () => renameProc(id, name) })
+  if (kind === 'agent') {
+    const pins = state.pins || []
+    const pk = 'proc:' + id, jk = 'project:' + projectId
+    items.push({ label: pins.includes(pk) ? 'unpin from top' : 'pin to top', fn: () => setPin(pk, !pins.includes(pk)) })
+    items.push({ label: pins.includes(jk) ? 'unpin this project\'s agents' : 'pin all agents in this project', fn: () => setPin(jk, !pins.includes(jk)) })
   }
-  if (kind !== 'command') items.push({ label: 'close (remove from solo)', fn: `() => closeProc(${id}, '${esc(name)}')`, danger: true })
+  if (kind === 'agent') items.push({ label: 'resume conversation (new session)', fn: () => resumeAgent(projectId, pid || 0) })
+  if (status === 'running') {
+    items.push({ label: 'restart', fn: () => api(`/api/processes/${id}/restart`, { method: 'POST' }).then(refresh) })
+    items.push({ label: 'stop', fn: () => api(`/api/processes/${id}/stop`, { method: 'POST' }).then(refresh), danger: true })
+  } else {
+    items.push({ label: 'start', fn: () => api(`/api/processes/${id}/start`, { method: 'POST' }).then(refresh) })
+  }
+  if (kind === 'agent' && status === 'running') items.push({ label: 'schedule a message…', fn: () => scheduleMessage(id, name) })
+  if (status === 'running') items.push({ label: 'ports / urls', fn: () => showPorts(id, name, projectId) })
+  items.push({ label: 'copy link', fn: () => copyText(soloLink(projectId, 'process', name, id), 'link copied') })
+  items.push({ label: 'clear saved output', fn: () => mcp('clear_output', { project_id: projectId, process_id: id }).then(() => toast('cleared ✓')).catch(e => alert(e.message)) })
+  if (kind !== 'command') items.push({ label: 'close (remove from solo)', fn: () => closeProc(id, name), danger: true })
   showSheet(name, items)
+}
+
+async function setPin(key, pinned) {
+  try { state.pins = (await api('/pins', { json: { key, pinned } })).pins } catch (e) { alert('pin failed: ' + e.message) }
+  refresh()
 }
 
 async function resumePicker() {
@@ -753,7 +886,8 @@ function isDefaultName(name) {
 
 async function renderHome() {
   const d = await api('/api/processes')
-  const agents = d.processes.filter(x => x.kind === 'agent')
+  // live agents only: stopped/exited ones are still reachable from their project's Agents tab
+  const agents = d.processes.filter(x => x.kind === 'agent' && (x.status === 'running' || x.status === 'starting'))
   const running = agents.filter(x => x.status === 'running' && x.pid)
   let states = {}
   if (running.length) {
@@ -768,7 +902,17 @@ async function renderHome() {
     if (!st) return 1e9
     return st.sessionAgeSeconds ?? st.agent_state?.last_output_seconds ?? 1e9
   }
-  agents.sort((a, b) => recency(a) - recency(b))
+  let pins = []
+  try { pins = (await api('/pins')).pins || [] } catch {}
+  state.pins = pins
+  // pinned first (in pin order), then most recently active
+  const pinRank = a => {
+    const i = pins.indexOf('proc:' + a.id), j = pins.indexOf('project:' + a.projectId)
+    const r = [i, j].filter(x => x >= 0)
+    return r.length ? Math.min(...r) : Infinity
+  }
+  for (const a of agents) a.pinned = pinRank(a) !== Infinity
+  agents.sort((a, b) => (pinRank(a) - pinRank(b)) || (recency(a) - recency(b)))
   $('main').innerHTML = agents.length ? agents.map(a => {
     const s = states[a.id]?.agent_state
     const age = states[a.id]?.sessionAgeSeconds
@@ -785,13 +929,13 @@ async function renderHome() {
         oncontextmenu="event.preventDefault();procMenu(${a.id},'${esc(a.displayTitle || a.name)}','agent','${esc(a.status)}',${a.projectId},${a.pid || 0})">
         <span class="dot ${esc(a.status)}"></span>
         <span class="p-meta">
-          <div class="p-name">${esc(a.displayTitle || a.name)}</div>
+          <div class="p-name">${a.pinned ? '<span title="pinned">📌</span> ' : ''}${esc(a.displayTitle || a.name)}</div>
           <div class="p-sub">${esc(a.projectName)} · ${badge}</div>
         </span>
         <span class="p-right" style="text-align:right">${fmtUp(a.uptimeSeconds)}${age != null || (s && s.last_output_seconds != null) ? `<div class="lastresp">↳ ${fmtUp(Math.round(age ?? s.last_output_seconds))} ago</div>` : ''}</span>
       </div>
     </div>`
-  }).join('') : '<div class="empty">no agents — spawn one from a project\'s Agents tab</div>'
+  }).join('') : '<div class="empty">no running agents — spawn one from a project\'s Agents tab</div>'
 }
 
 /* ---------- processes (agents / terminals / commands) ---------- */
@@ -863,7 +1007,9 @@ async function renderProcesses(kind) {
   $('main').innerHTML = spawnBar +
     (procs.length ? procs.map(procCard).join('')
       : `<div class="empty">no ${kind === 'command' ? 'commands (defined in solo.yml)' : kind + 's'}</div>`)
+  if (kind === 'agent') appendTimers()
 }
+
 
 async function act(el, path) {
   el.disabled = true
@@ -905,7 +1051,7 @@ function markSeen(procId) {
 }
 
 function heartbeatViewing() {
-  if (state.term != null) api('/viewing', { json: { procId: state.term } }).catch(() => {})
+  if (state.term != null) api('/viewing', { json: { procId: state.term, pid: state.termPid } }).catch(() => {})
 }
 setInterval(heartbeatViewing, 15000)
 
@@ -945,6 +1091,7 @@ async function openTerm(id, name, interactive, pid) {
     <div class="term-head">
       <button class="act small" onclick="closeTerm()">‹ back</button>
       <span class="term-name">${esc(name)}</span>
+      ${interactive && pid ? callBtnHTML(id, pid, name) : ''}
       <button class="act small danger" onclick="api('/api/processes/${id}/stop',{method:'POST'}).catch(e=>alert(e.message))">stop</button>
     </div>
     <pre id="term-out">…</pre>
@@ -967,6 +1114,7 @@ async function openXterm(id, name, pid, tee) {
       <button class="act small" onclick="closeTerm()">‹ back</button>
       <span class="term-name">${esc(name)}</span>
       <button class="act small" id="histbtn" onclick="toggleHist(${pid || 0})">log</button>
+      ${pid ? callBtnHTML(id, pid, name) : ''}
       <button class="act small danger" onclick="api('/api/processes/${id}/stop',{method:'POST'}).catch(e=>alert(e.message))">stop</button>
     </div>
     <div style="position:relative;flex:1;min-height:0;display:flex;flex-direction:column">
@@ -983,8 +1131,8 @@ async function openXterm(id, name, pid, tee) {
   const FONT = 12, CELL_W = FONT * 0.602, CELL_H = FONT * 1.4
   let cols = Math.max(20, Math.floor((wrap.clientWidth - 12) / CELL_W))
   let rows = Math.max(5, Math.floor((wrap.clientHeight - 12) / CELL_H))
-  // remember solo's desktop size so we can hand the pty back on close
-  state.termRestore = tee.outerRows ? { pid, cols: tee.outerCols, rows: tee.outerRows } : null
+  // remember the pty so we can hand it back to the desktop on close
+  state.termPid = pid
   try {
     const r = await api('/resize', { json: { pid, cols, rows } })
     cols = r.cols; rows = r.rows
@@ -1123,8 +1271,8 @@ async function openXterm(id, name, pid, tee) {
     ws.onclose = () => { if (state.term === id) startPolling() }
     state.termWs = ws
   } catch { startPolling() }
-  // drift guard: solo-side resizes snap the inner pty back to desktop
-  // dimensions, which breaks rendering here — re-assert ours
+  // drift guard: if anything else touches the inner pty size while we hold
+  // it (server restart losing the hold, a stray stty), re-assert ours
   state.driftTimer = setInterval(async () => {
     if (state.term !== id) return
     try {
@@ -1207,7 +1355,14 @@ async function openFile(src, rel) {
     const d = await api('/file?' + src + '&path=' + encodeURIComponent(rel))
     const body = fv.querySelector('.fbody')
     const ext = (rel.split('.').pop() || '').toLowerCase()
-    if (ext === 'md') {
+    if (d.media) {
+      const tag = d.mime.startsWith('audio/') ? 'audio' : 'video'
+      body.innerHTML = `<div class="imgview"><${tag} controls playsinline preload="metadata" style="max-width:100%;max-height:100%"></${tag}></div>`
+      body.querySelector(tag).src = '/file?' + src + '&path=' + encodeURIComponent(rel) + '&raw=1'
+    } else if (d.encoding === 'base64') {
+      body.innerHTML = `<div class="imgview"><img alt="${esc(rel)}"></div>`
+      body.querySelector('img').src = `data:${d.mime};base64,${d.content}`
+    } else if (ext === 'md') {
       body.innerHTML = `<div class="mdview">${marked.parse(d.content)}</div>`
     } else {
       body.innerHTML = `<pre class="codeview"><code></code></pre>`
@@ -1281,10 +1436,10 @@ function closeTerm() {
   if (state.termWs) { try { state.termWs.close() } catch {}; state.termWs = null }
   api('/viewing', { json: { procId: null } }).catch(() => {})
   clearInterval(state.termTimer)
-  // hand the pty back to the desktop: restore solo's outer dimensions
-  if (state.termRestore) {
-    api('/resize', { json: state.termRestore }).catch(() => {})
-    state.termRestore = null
+  // hand the pty back to the desktop at its current dimensions
+  if (state.termPid) {
+    api('/resize', { json: { pid: state.termPid, restore: true } }).catch(() => {})
+    state.termPid = null
   }
   if (state.xterm) { state.xterm.dispose(); state.xterm = null }
   $('term').classList.remove('open')
@@ -1306,16 +1461,20 @@ function termbarHTML(id) {
         <button onclick="sendBytes(${id},[27])">esc</button>
         <button onclick="sendBytes(${id},[9])">tab</button>
         <button onclick="sendBytes(${id},[27,91,90])">⇧tab</button>
-        <button onclick="sendBytes(${id},[27,91,65])">↑</button>
-        <button onclick="sendBytes(${id},[27,91,66])">↓</button>
+        <button class="arrow" onclick="sendBytes(${id},[27,91,65])">↑</button>
+        <button class="arrow" onclick="sendBytes(${id},[27,91,66])">↓</button>
+        <button class="arrow" onclick="sendBytes(${id},[27,91,68])">←</button>
+        <button class="arrow" onclick="sendBytes(${id},[27,91,67])">→</button>
         <button class="mode ${live ? 'on' : ''}" onclick="toggleKbMode(${id})" title="live keystroke mode">live</button>
         <button onclick="openCopy()" title="copy text">${ICONS.copy}</button>
       </div>
       ${live
         ? `<input type="text" id="term-in" class="ghost" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="terminal keyboard input">`
         : `<div class="composerow">
-            <input type="text" id="term-compose" placeholder="message…" autocapitalize="sentences" autocomplete="on" spellcheck="true"
-              onkeydown="if(event.key==='Enter'){event.preventDefault();sendCompose(${id})}">
+            <button class="attach" onclick="pickUpload()" title="attach a file or photo">${ICONS.clip}</button>
+            <input type="file" id="term-file" multiple hidden onchange="uploadPicked()">
+            <textarea id="term-compose" rows="1" placeholder="message…" autocapitalize="sentences" autocomplete="on" spellcheck="true"
+              oninput="composeGrow(this)" onkeydown="composeKey(event,${id})"></textarea>
             <button class="send" onclick="sendCompose(${id})">send</button>
           </div>`}
     </div>`
@@ -1335,13 +1494,55 @@ function toggleKbMode(id) {
   }
 }
 
+// hardware keyboards: Enter sends, Shift+Enter inserts a newline. Touch
+// keyboards: the return key is a newline and the send button submits
+const COARSE_POINTER = matchMedia('(pointer: coarse)').matches
+function composeKey(e, id) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !COARSE_POINTER) { e.preventDefault(); sendCompose(id) }
+}
+function composeGrow(el) {
+  el.style.height = 'auto'
+  el.style.height = (el.scrollHeight + 2) + 'px'   // +2 = borders; CSS max-height clamps to 3 rows
+}
+
 function sendCompose(id) {
   const el = $('term-compose')
   const text = el.value
   if (!text) { sendBytes(id, [13]); return }   // empty send = plain Enter
   el.value = ''
-  enqueue(id, { input: text, submit: true })
+  composeGrow(el)
+  if (text.includes('\n')) {
+    // multiline: wrap in bracketed paste so claude inserts the newlines
+    // instead of submitting on each one, then a separate Enter submits
+    const utf8 = [...new TextEncoder().encode(text)]
+    enqueue(id, { bytes: [27, 91, 50, 48, 48, 126, ...utf8, 27, 91, 50, 48, 49, 126] })
+    sendBytes(id, [13])
+  } else enqueue(id, { input: text, submit: true })
   el.focus()
+}
+
+// attachments: upload to the mac, then drop the saved path into the composer
+// so claude can Read it (photos/screenshots included) along with the message
+function pickUpload() { const f = $('term-file'); if (f) f.click() }
+async function uploadPicked() {
+  const f = $('term-file'), ta = $('term-compose'), btn = document.querySelector('.composerow .attach')
+  const files = [...(f?.files || [])]
+  if (!files.length) return
+  f.value = ''
+  btn?.classList.add('busy')
+  try {
+    for (const file of files) {
+      const r = await api('/upload?name=' + encodeURIComponent(file.name || 'image.png'),
+        { method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' } })
+      if (ta) {
+        const sep = ta.value && !/\s$/.test(ta.value) ? ' ' : ''
+        ta.value += sep + r.path + ' '
+        composeGrow(ta)
+      }
+    }
+  } catch (e) { inputFailed('upload: ' + e.message) }
+  btn?.classList.remove('busy')
+  ta?.focus()
 }
 
 // keystrokes are sent through a promise chain so they reach the pty in order
@@ -1453,65 +1654,528 @@ async function renderFiles() {
   }).join('') : '<div class="empty">empty directory</div>')
 }
 
+/* ---------- shared helpers: mcp bridge, clipboard, markdown, picker ---------- */
+
+// allow-listed MCP tools the proxy forwards (blockers, transfers, timers, ports…)
+const mcp = (tool, args) => api('/mcp', { json: { tool, args } })
+
+function toast(msg, ms = 2500) {
+  const c = $('conn')
+  c.textContent = msg
+  clearTimeout(toast._t)
+  toast._t = setTimeout(() => { c.textContent = 'online' }, ms)
+}
+async function copyText(text, label = 'copied') {
+  try { await navigator.clipboard.writeText(text); toast(label + ' ✓'); return }
+  catch {}
+  // clipboard blocked (http on LAN): show it selectable instead
+  showCopyView(text, 'select to copy')
+}
+function showCopyView(text, title) {
+  const cv = $('copyview')
+  cv.innerHTML = `
+    <div class="term-head">
+      <button class="act small" onclick="closeCopy()">‹ back</button>
+      <span class="term-name">${esc(title)}</span>
+      <button class="act small" id="copyall">copy all</button>
+    </div>
+    <div class="fbody"><pre class="codeview" id="copy-text"></pre></div>`
+  cv.querySelector('#copy-text').textContent = text || '(empty)'
+  cv.querySelector('#copyall').onclick = async () => {
+    try { await navigator.clipboard.writeText(text); cv.querySelector('#copyall').textContent = 'copied ✓' }
+    catch { alert('clipboard blocked — select manually') }
+  }
+  cv.classList.add('open')
+}
+function md(text) {
+  try { return marked.parse(String(text ?? ''), { breaks: true }) } catch { return esc(text) }
+}
+function fmtDate(s) {
+  if (!s) return ''
+  const d = new Date(s)
+  if (isNaN(d)) return String(s)
+  const sameYear = d.getFullYear() === new Date().getFullYear()
+  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }), hour: '2-digit', minute: '2-digit' })
+}
+// solo:// deep links — same scheme the desktop app's "Copy link" produces
+function soloSlug(name) {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20).replace(/-+$/, '')
+}
+function soloLink(projectId, kind, name, id) {
+  return `solo://proj/${projectId}/${kind}/${soloSlug(name) || kind}--${id}`
+}
+
+// generic full-screen picker: search box + rows; items(q) -> [{ id, label, sub }]
+const picker = { items: null, onPick: null }
+function openPicker(title, items, onPick, { placeholder = 'search…' } = {}) {
+  picker.items = items; picker.onPick = onPick
+  const pk = $('picker')
+  pk.innerHTML = `
+    <div class="term-head">
+      <button class="act small" onclick="closePicker()">‹ back</button>
+      <span class="term-name">${esc(title)}</span>
+    </div>
+    <div class="srch"><input type="search" id="pk-q" placeholder="${esc(placeholder)}" oninput="pickerSearch(this.value)" autocomplete="off"></div>
+    <div class="fbody" id="pk-rows"><div class="empty">loading…</div></div>`
+  pk.classList.add('open')
+  pickerSearch('')
+}
+async function pickerSearch(q) {
+  clearTimeout(pickerSearch._t)
+  pickerSearch._t = setTimeout(async () => {
+    let rows = []
+    try { rows = await picker.items(q) } catch (e) { rows = [] }
+    const el = $('pk-rows')
+    if (!el) return
+    picker.rows = rows
+    el.innerHTML = rows.length ? rows.map((r, i) => `
+      <div class="card"><div class="card-row" onclick="pickerPick(${i})">
+        <span class="p-meta"><div class="p-name" style="font-weight:${r.bold === false ? 400 : 700}">${esc(r.label)}</div>${r.sub ? `<div class="p-sub">${esc(r.sub)}</div>` : ''}</span>
+      </div></div>`).join('') : '<div class="empty">nothing found</div>'
+  }, q ? 250 : 0)
+}
+function pickerPick(i) { const r = picker.rows[i]; closePicker(); picker.onPick?.(r) }
+function closePicker() { const pk = $('picker'); pk.classList.remove('open'); pk.innerHTML = ''; picker.items = picker.onPick = null }
+
 /* ---------- todos ---------- */
 
-async function renderTodos() {
-  const d = await api(`/api/projects/${state.projectId}/todos?limit=100`)
-  const todos = d.todos || []
-  const open = todos.filter(t => !t.completed), done = todos.filter(t => t.completed)
-  const row = t => `
+const TODO_STATUS = { open: 'open', in_progress: 'in progress', backlog: 'backlog', completed: 'done' }
+const TODO_SORTS = { 'updated-desc': 'recent', 'created-desc': 'newest', 'created-asc': 'oldest', priority: 'priority', 'completed-desc': 'completed' }
+const todoF = { status: 'active', priority: '', tag: '', sort: 'updated-desc', blocked: false, q: '' }
+state.todoPages = 1
+state.todoTags = {}      // projectId -> [tags]
+state.todoCache = {}     // id -> todo (list summaries + details)
+state.todoStack = []     // detail navigation (blockers open on top)
+state.todoOpen = null
+
+function todoQuery(limit) {
+  const p = new URLSearchParams({ limit, offset: 0, sort: todoF.sort })
+  if (todoF.status === 'active') p.set('completed', 'false')
+  else if (todoF.status !== 'all') p.set('status', todoF.status)
+  if (todoF.priority) p.set('priority', todoF.priority)
+  if (todoF.tag) p.set('tags', todoF.tag)
+  if (todoF.blocked) p.set('isBlocked', 'true')
+  if (todoF.q) p.set('query', todoF.q)
+  return p.toString()
+}
+function setTodoF(k, v) { todoF[k] = v; state.todoPages = 1; refresh() }
+function todoSearch(v) {
+  todoF.q = v; state.todoPages = 1
+  clearTimeout(todoSearch._t)
+  todoSearch._t = setTimeout(() => refresh().then(() => {
+    const el = $('todo-q')
+    if (el && document.activeElement !== el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length) }
+  }), 350)
+}
+async function loadTodoTags(pid) {
+  try {
+    const d = await mcp('todo_tags_list', { project_id: pid })
+    state.todoTags[pid] = (d.tags || []).slice().sort()
+    const sel = $('todo-tag')
+    if (sel && state.projectId === pid) sel.innerHTML = tagOptions(pid)
+  } catch { state.todoTags[pid] = [] }
+}
+function tagOptions(pid) {
+  return `<option value="">any tag</option>` +
+    (state.todoTags[pid] || []).map(t => `<option value="${esc(t)}" ${t === todoF.tag ? 'selected' : ''}>${esc(t)}</option>`).join('')
+}
+// one-line plain-text preview of a markdown body
+function todoPreview(body) {
+  return String(body || '').replace(/```[\s\S]*?```/g, ' ').replace(/[#*_>`\[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 140)
+}
+
+function todoRow(t) {
+  state.todoCache[t.id] = { ...(state.todoCache[t.id] || {}), ...t }
+  const prev = todoPreview(t.body)
+  return `
     <div class="card"><div class="todo-row">
       <button class="tick ${t.completed ? 'done' : ''}" onclick="toggleTodo(${t.id},${!t.completed})">${t.completed ? '✓' : ''}</button>
-      <span class="todo-title ${t.completed ? 'done' : ''}">${esc(t.title)}</span>
-      <span class="pri ${esc(t.priority)}">${esc(t.priority)}</span>
-      <button class="x" onclick="delTodo(${t.id})">✕</button>
+      <div class="todo-main" onclick="openTodo(${t.id})" oncontextmenu="event.preventDefault();todoMenu(${t.id})">
+        <div class="todo-title ${t.completed ? 'done' : ''}">${esc(t.title)}</div>
+        ${prev ? `<div class="todo-prev">${esc(prev)}</div>` : ''}
+        <div class="todo-sub">
+          <span class="pri ${esc(t.priority)}">${esc(t.priority)}</span>
+          ${t.status === 'in_progress' || t.status === 'backlog' ? `<span class="st ${t.status}">${TODO_STATUS[t.status]}</span>` : ''}
+          ${t.isBlocked ? `<span class="badge-blk">blocked by ${t.unresolvedBlockerCount}</span>` : ''}
+          ${t.lockedBy ? `<span>locked · ${esc(t.lockedBy)}</span>` : ''}
+          ${t.commentCount ? `<span>${t.commentCount} comment${t.commentCount === 1 ? '' : 's'}</span>` : ''}
+          ${(t.tags || []).map(x => `<span class="tag">${esc(x)}</span>`).join('')}
+        </div>
+      </div>
     </div></div>`
+}
+
+async function renderTodos() {
+  const pid = state.projectId
+  const limit = Math.min(200, 50 * state.todoPages)
+  const d = await api(`/api/projects/${pid}/todos?${todoQuery(limit)}`)
+  const todos = d.todos || []
+  if (!state.todoTags[pid]) loadTodoTags(pid)
+  const statusChip = (k, label) => `<button class="chip ${todoF.status === k ? 'on' : ''}" onclick="setTodoF('status','${k}')">${label}</button>`
   $('main').innerHTML = `
     <div class="newbar">
       <input type="text" id="todo-title" placeholder="new todo…" onkeydown="if(event.key==='Enter')addTodo()">
       <select id="todo-pri"><option value="medium">med</option><option value="high">high</option><option value="low">low</option></select>
       <button class="act small" style="min-height:42px;padding:0 16px" onclick="addTodo()">add</button>
     </div>
-    ${open.length ? open.map(row).join('') : '<div class="empty">nothing open</div>'}
-    ${done.length ? `<div class="sect">done · ${done.length}</div>` + done.map(row).join('') : ''}`
+    <div class="newbar" style="margin-bottom:8px">
+      <input type="search" id="todo-q" placeholder="search title, body, comments…" value="${esc(todoF.q)}" oninput="todoSearch(this.value)" autocomplete="off">
+    </div>
+    <div class="filterbar">
+      ${statusChip('active', 'active')}${statusChip('open', 'open')}${statusChip('in_progress', 'in progress')}${statusChip('backlog', 'backlog')}${statusChip('completed', 'done')}${statusChip('all', 'all')}
+      <button class="chip ${todoF.blocked ? 'on' : ''}" onclick="setTodoF('blocked',${!todoF.blocked})">blocked</button>
+    </div>
+    <div class="filterbar">
+      <select onchange="setTodoF('priority',this.value)">
+        <option value="">any priority</option>
+        ${['high', 'medium', 'low'].map(p => `<option value="${p}" ${todoF.priority === p ? 'selected' : ''}>${p}</option>`).join('')}
+      </select>
+      <select id="todo-tag" onchange="setTodoF('tag',this.value)">${tagOptions(pid)}</select>
+      <select onchange="setTodoF('sort',this.value)">
+        ${Object.entries(TODO_SORTS).map(([k, v]) => `<option value="${k}" ${todoF.sort === k ? 'selected' : ''}>${v}</option>`).join('')}
+      </select>
+    </div>
+    <div class="sect">${todos.length} of ${d.totalCount ?? todos.length}</div>
+    ${todos.length ? todos.map(todoRow).join('') : '<div class="empty">no todos match</div>'}
+    ${d.hasMore && limit < 200 ? `<button class="act" style="width:100%" onclick="state.todoPages++;refresh()">load more</button>`
+      : d.hasMore ? '<div class="empty" style="padding:12px 0">narrow the filters to see the rest</div>' : ''}`
 }
+
 async function addTodo() {
   const title = $('todo-title').value.trim(); if (!title) return
   try { await api(`/api/projects/${state.projectId}/todos`, { json: { title, priority: $('todo-pri').value } }) }
   catch (e) { alert('failed: ' + e.message) }
   refresh()
 }
-async function toggleTodo(id, completed) {
-  try { await api(`/api/projects/${state.projectId}/todos/${id}`, { method: 'PATCH', json: { completed } }) }
+// after any mutation: re-render the open detail, or the list
+function afterTodoChange(id) {
+  if (state.todoOpen === id) return openTodo(id, false)
+  if (state.todoOpen != null) return openTodo(state.todoOpen, false)
+  return refresh()
+}
+async function patchTodo(id, patch) {
+  try { await api(`/api/projects/${state.projectId}/todos/${id}`, { method: 'PATCH', json: patch }) }
   catch (e) { alert('failed: ' + e.message) }
-  refresh()
+  return afterTodoChange(id)
+}
+async function toggleTodo(id, completed) {
+  try { await api(`/api/projects/${state.projectId}/todos/${id}/complete`, { json: { completed } }) }
+  catch (e) { alert('failed: ' + e.message) }
+  return afterTodoChange(id)
 }
 async function delTodo(id) {
-  if (!confirm('Delete todo?')) return
+  const t = state.todoCache[id]
+  if (!confirm(`Delete todo #${id}${t ? ' "' + t.title + '"' : ''}?`)) return
   try { await api(`/api/projects/${state.projectId}/todos/${id}`, { method: 'DELETE' }) }
-  catch (e) { alert('failed: ' + e.message) }
+  catch (e) { alert('failed: ' + e.message); return }
+  if (state.todoOpen === id) { state.todoStack = []; closeTodo() } else refresh()
+}
+
+/* --- detail view --- */
+
+async function openTodo(id, push = true) {
+  if (push && state.todoStack[state.todoStack.length - 1] !== id) state.todoStack.push(id)
+  state.todoOpen = id
+  const tv = $('todoview')
+  if (!tv.classList.contains('open')) {
+    tv.innerHTML = `<div class="term-head"><button class="act small" onclick="closeTodo()">‹ back</button><span class="term-name">#${id}</span></div><div class="fbody"><div class="empty">loading…</div></div>`
+    tv.classList.add('open')
+    document.body.classList.add('noscroll')
+  }
+  try {
+    const d = await api(`/api/projects/${state.projectId}/todos/${id}?includeComments=true`)
+    const t = d.todo, comments = d.comments || []
+    state.todoCache[t.id] = t
+    const blockers = await Promise.all((t.blockerIds || []).map(bid =>
+      api(`/api/projects/${state.projectId}/todos/${bid}`).then(x => x.todo).catch(() => ({ id: bid, title: '(missing)', completed: false }))))
+    if (state.todoOpen !== id) return
+    renderTodoView(t, comments, blockers)
+  } catch (e) {
+    const b = tv.querySelector('.fbody'); if (b) b.innerHTML = `<div class="empty">${esc(e.message)}</div>`
+  }
+}
+
+function renderTodoView(t, comments, blockers) {
+  const tv = $('todoview')
+  const keepScroll = tv.querySelector('.fbody')?.scrollTop || 0
+  state.commentCache = Object.fromEntries(comments.map(c => [c.id, c]))
+  tv.innerHTML = `
+    <div class="term-head">
+      <button class="act small" onclick="closeTodo()">‹ back</button>
+      <span class="term-name">#${t.id}${state.todoStack.length > 1 ? ' · ' + (state.todoStack.length - 1) + ' deep' : ''}</span>
+      <button class="act small" onclick="editTodo(${t.id})">edit</button>
+      <button class="act small" onclick="todoMenu(${t.id})" style="padding:6px 14px;font-size:14px">⋯</button>
+    </div>
+    <div class="fbody" id="tv-body">
+      <div class="tv-title ${t.completed ? 'done' : ''}">${esc(t.title)}</div>
+      <div class="tv-chips">
+        <button class="chip ${t.completed ? 'on' : ''}" onclick="toggleTodo(${t.id},${!t.completed})">${t.completed ? '✓ done' : 'mark done'}</button>
+        <button class="chip" onclick="pickStatus(${t.id})">${TODO_STATUS[t.status] || esc(t.status)} ▾</button>
+        <button class="chip" onclick="pickPriority(${t.id})"><span class="pri ${esc(t.priority)}" style="font-size:11px">${esc(t.priority)}</span> ▾</button>
+        ${t.isBlocked ? `<span class="chip badge-blk">blocked</span>` : ''}
+        ${t.lockedBy ? `<span class="chip">locked · ${esc(t.lockedBy)}</span>` : ''}
+      </div>
+      <div class="tv-chips">
+        ${(t.tags || []).map(x => `<button class="chip" onclick="removeTag(${t.id},'${esc(x).replace(/'/g, '&#39;')}')">${esc(x)} ✕</button>`).join('')}
+        <button class="chip ghost" onclick="addTag(${t.id})">+ tag</button>
+      </div>
+      <div class="tv-body">${t.body ? `<div class="mdview">${md(t.body)}</div>` : `<div class="tv-none" onclick="editTodo(${t.id})">no description — tap to add one</div>`}</div>
+      <div class="tv-sect">blocked by · ${blockers.length}<button class="act small" onclick="pickBlocker(${t.id})">+ add</button></div>
+      ${blockers.length ? blockers.map(b => `
+        <div class="blk-row">
+          <span class="tick ${b.completed ? 'done' : ''}">${b.completed ? '✓' : ''}</span>
+          <span class="t ${b.completed ? 'done' : ''}" onclick="openTodo(${b.id})">#${b.id} ${esc(b.title)}</span>
+          <button class="x" onclick="removeBlocker(${t.id},${b.id})">✕</button>
+        </div>`).join('') : '<div class="tv-none">nothing blocks this</div>'}
+      <div class="tv-sect">comments · ${comments.length}</div>
+      ${comments.length ? comments.map(c => `
+        <div class="cmt" id="cmt-${c.id}" oncontextmenu="event.preventDefault();commentMenu(${t.id},${c.id})">
+          <div class="who"><b>${esc(c.createdByActorName || c.createdByActorId || 'unknown')}</b> · ${fmtDate(c.createdAt)}${c.updatedAt && c.updatedAt !== c.createdAt ? ' · edited' : ''}
+            <button class="x" style="font-size:12px;padding:0 6px" onclick="commentMenu(${t.id},${c.id})">⋯</button></div>
+          <div class="mdview">${md(c.body)}</div>
+        </div>`).join('') : '<div class="tv-none">no comments yet</div>'}
+      <div class="tv-meta">
+        created ${fmtDate(t.createdAt)} · updated ${fmtDate(t.updatedAt)}${t.completedAt ? ' · completed ' + fmtDate(t.completedAt) : ''}<br>
+        <span onclick="copyText('${soloLink(t.projectId, 'todo', t.title, t.id)}','link copied')">${esc(soloLink(t.projectId, 'todo', t.title, t.id))}</span>
+      </div>
+    </div>
+    <div class="cmtbar"><div class="composerow">
+      <textarea id="cmt-in" rows="1" placeholder="comment… (markdown ok)" oninput="composeGrow(this)"></textarea>
+      <button class="send" onclick="addComment(${t.id})">post</button>
+    </div></div>`
+  tv.querySelector('.fbody').scrollTop = keepScroll
+}
+
+function closeTodo() {
+  state.todoStack.pop()
+  const prev = state.todoStack[state.todoStack.length - 1]
+  if (prev != null) return openTodo(prev, false)
+  state.todoOpen = null
+  const tv = $('todoview')
+  tv.classList.remove('open'); tv.innerHTML = ''
+  if (!$('term').classList.contains('open')) document.body.classList.remove('noscroll')
   refresh()
+}
+
+function editTodo(id) {
+  const t = state.todoCache[id]; if (!t) return
+  const body = $('tv-body'); if (!body) return
+  body.innerHTML = `<div class="tv-edit">
+    <input type="text" id="te-title" value="${esc(t.title)}" placeholder="title">
+    <div class="row2">
+      <select id="te-status">${Object.entries(TODO_STATUS).map(([k, v]) => `<option value="${k}" ${t.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <select id="te-pri">${['high', 'medium', 'low'].map(p => `<option value="${p}" ${t.priority === p ? 'selected' : ''}>${p}</option>`).join('')}</select>
+    </div>
+    <input type="text" id="te-tags" placeholder="tags, comma separated" value="${esc((t.tags || []).join(', '))}" autocapitalize="off">
+    <textarea id="te-body" placeholder="description (markdown)">${esc(t.body || '')}</textarea>
+    <div class="btns" style="padding:0">
+      <button class="act" onclick="openTodo(${id},false)">cancel</button>
+      <button class="act" style="font-weight:700" onclick="saveTodo(${id})">save</button>
+    </div>
+  </div>`
+  body.scrollTop = 0
+  $('te-title').focus()
+}
+async function saveTodo(id) {
+  const t = state.todoCache[id] || {}
+  const patch = {}
+  const title = $('te-title').value.trim()
+  if (title && title !== t.title) patch.title = title
+  const body = $('te-body').value
+  if (body !== (t.body || '')) patch.body = body
+  const status = $('te-status').value
+  if (status !== t.status) patch.status = status
+  const priority = $('te-pri').value
+  if (priority !== t.priority) patch.priority = priority
+  const tags = [...new Set($('te-tags').value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean))].sort()
+  if (JSON.stringify(tags) !== JSON.stringify((t.tags || []).slice().sort())) patch.tags = tags
+  if (!Object.keys(patch).length) return openTodo(id, false)
+  return patchTodo(id, patch)
+}
+
+function pickStatus(id) {
+  showSheet('status', Object.entries(TODO_STATUS).map(([k, v]) => ({ label: v, fn: () => patchTodo(id, { status: k }) })))
+}
+function pickPriority(id) {
+  showSheet('priority', ['high', 'medium', 'low'].map(p => ({ label: p, fn: () => patchTodo(id, { priority: p }) })))
+}
+function addTag(id) {
+  const t = state.todoCache[id] || {}
+  const tag = (prompt('Add tag:') || '').trim().toLowerCase()
+  if (!tag) return
+  return patchTodo(id, { tags: [...new Set([...(t.tags || []), tag])] })
+}
+function removeTag(id, tag) {
+  const t = state.todoCache[id] || {}
+  if (!confirm(`Remove tag "${tag}"?`)) return
+  return patchTodo(id, { tags: (t.tags || []).filter(x => x !== tag) })
+}
+
+/* --- comments --- */
+
+async function addComment(id) {
+  const el = $('cmt-in'); const body = (el?.value || '').trim()
+  if (!body) return
+  el.disabled = true
+  try { await api(`/api/projects/${state.projectId}/todos/${id}/comments`, { json: { body } }) }
+  catch (e) { alert('failed: ' + e.message); el.disabled = false; return }
+  openTodo(id, false).then(() => { const b = $('tv-body'); if (b) b.scrollTop = b.scrollHeight })
+}
+function commentMenu(todoId, cid) {
+  const c = state.commentCache?.[cid]
+  showSheet(`comment by ${c?.createdByActorName || '?'}`, [
+    { label: 'edit', fn: () => editComment(todoId, cid) },
+    { label: 'copy text', fn: () => copyText(c?.body || '') },
+    { label: 'delete', fn: () => delComment(todoId, cid), danger: true },
+  ])
+}
+function editComment(todoId, cid) {
+  const c = state.commentCache?.[cid]; const el = $('cmt-' + cid)
+  if (!c || !el) return
+  el.innerHTML = `<div class="who"><b>editing</b></div>
+    <textarea id="ce-${cid}"></textarea>
+    <div class="btns" style="padding:0">
+      <button class="act" onclick="openTodo(${todoId},false)">cancel</button>
+      <button class="act" style="font-weight:700" onclick="saveComment(${todoId},${cid})">save</button>
+    </div>`
+  const ta = $('ce-' + cid); ta.value = c.body; ta.focus()
+}
+async function saveComment(todoId, cid) {
+  const body = $('ce-' + cid).value
+  try { await api(`/api/projects/${state.projectId}/todos/${todoId}/comments/${cid}`, { method: 'PATCH', json: { body } }) }
+  catch (e) { alert('failed: ' + e.message) }
+  openTodo(todoId, false)
+}
+async function delComment(todoId, cid) {
+  if (!confirm('Delete this comment?')) return
+  try { await api(`/api/projects/${state.projectId}/todos/${todoId}/comments/${cid}`, { method: 'DELETE' }) }
+  catch (e) { alert('failed: ' + e.message) }
+  openTodo(todoId, false)
+}
+
+/* --- blockers, locks, transfer (MCP-only in solo) --- */
+
+function pickBlocker(id) {
+  const pid = state.projectId
+  openPicker(`block #${id} on…`, async q => {
+    const d = await api(`/api/projects/${pid}/todos?limit=50&completed=false&sort=updated-desc${q ? '&query=' + encodeURIComponent(q) : ''}`)
+    return (d.todos || []).filter(t => t.id !== id).map(t => ({ id: t.id, label: `#${t.id} ${t.title}`, sub: [t.priority, TODO_STATUS[t.status]].join(' · ') }))
+  }, async r => {
+    try { await mcp('todo_add_blocker', { project_id: pid, todo_id: id, blocker_id: r.id }) }
+    catch (e) { alert('failed: ' + e.message) }
+    afterTodoChange(id)
+  }, { placeholder: 'search open todos…' })
+}
+async function removeBlocker(id, bid) {
+  try { await mcp('todo_remove_blocker', { project_id: state.projectId, todo_id: id, blocker_id: bid }) }
+  catch (e) { alert('failed: ' + e.message) }
+  afterTodoChange(id)
+}
+async function lockTodo(id, lock) {
+  try { await mcp(lock ? 'todo_lock' : 'todo_unlock', { project_id: state.projectId, todo_id: id }) }
+  catch (e) { alert('failed: ' + e.message) }
+  afterTodoChange(id)
+}
+function moveTodo(id) {
+  const from = state.projectId
+  openPicker('move to project…', async () =>
+    state.projects.filter(p => p.id !== from).map(p => ({ id: p.id, label: p.displayName || p.name, sub: p.path })),
+  async r => {
+    try { await mcp('todo_transfer', { project_id: from, todo_id: id, target_project_id: r.id }) }
+    catch (e) { alert('failed: ' + e.message); return }
+    if (state.todoOpen === id) { state.todoStack = []; closeTodo() } else refresh()
+  })
+}
+
+/* --- hand a todo to an agent --- */
+
+function todoBrief(t) {
+  return `Please work on Solo todo #${t.id}: "${t.title}"\nLink: ${soloLink(t.projectId, 'todo', t.title, t.id)}\n` +
+    `Read the full description and comments first with todo_get(todo_id=${t.id}, include_comments=true). ` +
+    `Set it to in_progress while you work, comment on the todo with what you changed, and mark it complete when done.`
+}
+// put a message in the terminal composer (or send it straight through in live mode)
+function prefillTerm(id, text) {
+  const ta = $('term-compose')
+  if (ta) { ta.value = text; composeGrow(ta); ta.focus(); return }
+  const utf8 = [...new TextEncoder().encode(text)]
+  enqueue(id, { bytes: [27, 91, 50, 48, 48, 126, ...utf8, 27, 91, 50, 48, 49, 126] })
+}
+function sendTodoToAgent(id) {
+  const t = state.todoCache[id]; if (!t) return
+  const pid = state.projectId
+  openPicker('send to agent…', async () => {
+    const d = await api('/api/processes?projectId=' + pid)
+    const agents = d.processes.filter(x => x.kind === 'agent' && x.status === 'running')
+    let titles = {}
+    try { titles = await api('/agent-titles?procs=' + agents.filter(x => x.pid).map(x => `${x.id}:${x.pid}`).join(',')) } catch {}
+    return [{ id: 0, label: '+ new agent for this todo', sub: 'spawns Claude in this project with the brief prefilled' },
+      ...agents.map(a => ({ id: a.id, label: titles[a.id] || a.name, sub: `${a.name} · running ${fmtUp(a.uptimeSeconds)}`, proc: a }))]
+  }, async r => {
+    if (state.todoOpen != null) { state.todoStack = []; state.todoOpen = null; $('todoview').classList.remove('open'); $('todoview').innerHTML = '' }
+    if (r.id === 0) return spawnAgentForTodo(t)
+    await openTerm(r.proc.id, r.label, true, r.proc.pid || 0)
+    prefillTerm(r.proc.id, todoBrief(t))
+  })
+}
+async function spawnAgentForTodo(t) {
+  try {
+    const claudeTool = state.agentTools.find(x => x.tool_type === 'claude') || state.agentTools[0]
+    if (!claudeTool) throw new Error('no agent tool configured')
+    const name = `#${t.id} ${t.title}`.slice(0, 60)
+    const d = await api(`/api/projects/${state.projectId}/processes/spawn`, { json: { kind: 'agent', agentToolId: claudeTool.id, name } })
+    const p = d.process
+    toast('agent starting…', 4000)
+    setTimeout(async () => { await openTerm(p.id, name, true, p.pid || 0); prefillTerm(p.id, todoBrief(t)) }, 1800)
+  } catch (e) { alert('spawn failed: ' + e.message) }
+}
+
+function todoMenu(id) {
+  const t = state.todoCache[id]; if (!t) return
+  const items = []
+  if (state.todoOpen !== id) items.push({ label: 'open', fn: () => openTodo(id) })
+  items.push({ label: t.completed ? 'reopen' : 'mark done', fn: () => toggleTodo(id, !t.completed) })
+  items.push({ label: 'status…', fn: () => pickStatus(id) })
+  items.push({ label: 'priority…', fn: () => pickPriority(id) })
+  if (state.todoOpen === id) items.push({ label: 'edit', fn: () => editTodo(id) })
+  items.push({ label: 'copy link', fn: () => copyText(soloLink(t.projectId, 'todo', t.title, t.id), 'link copied') })
+  items.push({ label: 'copy as text', fn: () => copyText(`#${t.id} ${t.title}\n\n${t.body || ''}`.trim()) })
+  items.push({ label: 'send to agent…', fn: () => sendTodoToAgent(id) })
+  items.push({ label: 'move to project…', fn: () => moveTodo(id) })
+  items.push({ label: t.lockedBy ? `unlock (held by ${t.lockedBy})` : 'lock for editing', fn: () => lockTodo(id, !t.lockedBy) })
+  items.push({ label: 'delete', fn: () => delTodo(id), danger: true })
+  showSheet(`#${id} ${t.title}`, items)
 }
 
 /* ---------- scratchpads ---------- */
 
+state.padQ = ''; state.padArchived = false; state.padMode = 'view'; state.padCache = {}
+
+function padSearch(v) { state.padQ = v; clearTimeout(padSearch._t); padSearch._t = setTimeout(() => refresh().then(() => { const el = $('pad-q'); if (el && document.activeElement !== el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length) } }), 350) }
+
 async function renderPads() {
   if (state.editingPad != null) return renderPadEditor()
-  const d = await api(`/api/projects/${state.projectId}/scratchpads?limit=100`)
+  const q = state.padQ
+  const d = await api(`/api/projects/${state.projectId}/scratchpads?limit=100${state.padArchived ? '&includeArchived=true' : ''}${q ? '&query=' + encodeURIComponent(q) : ''}`)
   const pads = d.scratchpads || []
+  for (const p of pads) state.padCache[p.id] = p
   $('main').innerHTML = `
     <div class="newbar">
       <input type="text" id="pad-name" placeholder="new scratchpad…" onkeydown="if(event.key==='Enter')addPad()">
       <button class="act small" style="min-height:42px;padding:0 16px" onclick="addPad()">create</button>
     </div>
+    <div class="newbar" style="margin-bottom:8px">
+      <input type="search" id="pad-q" placeholder="search scratchpads…" value="${esc(q)}" oninput="padSearch(this.value)" autocomplete="off">
+      <button class="chip ${state.padArchived ? 'on' : ''}" onclick="state.padArchived=!state.padArchived;refresh()">archived</button>
+    </div>
     ${pads.length ? pads.map(p => `
-    <div class="card"><div class="card-row" onclick="openPad(${p.id})">
+    <div class="card"><div class="card-row" onclick="openPad(${p.id})" oncontextmenu="event.preventDefault();padMenu(${p.id})">
       <span class="p-meta">
-        <div class="p-name">${esc(p.name || p.title)}</div>
-        <div class="p-sub">${(p.tags || []).map(esc).join(' · ') || '&nbsp;'}</div>
+        <div class="p-name">${esc(p.name || p.title)}${p.archived ? ' <span style="color:var(--muted);font-weight:400">· archived</span>' : ''}</div>
+        <div class="p-sub">${(p.tags || []).map(esc).join(' · ') || (p.snippet ? esc(p.snippet) : '&nbsp;')}</div>
       </span>
       <span class="p-right">${esc((p.updatedAt || '').slice(0, 10))}</span>
-      <button class="x" onclick="event.stopPropagation();delPad(${p.id})">✕</button>
+      <button class="x" onclick="event.stopPropagation();padMenu(${p.id})">⋯</button>
     </div></div>`).join('') : '<div class="empty">no scratchpads</div>'}`
 }
 async function addPad() {
@@ -1519,45 +2183,153 @@ async function addPad() {
   try {
     const d = await api(`/api/projects/${state.projectId}/scratchpads`, { json: { name, content: '' } })
     state.editingPad = d.scratchpad?.id ?? d.id
+    state.padMode = 'edit'
   } catch (e) { alert('failed: ' + e.message) }
   refresh()
 }
-async function openPad(id) { state.editingPad = id; refresh() }
+async function openPad(id) { state.editingPad = id; state.padMode = 'view'; refresh() }
 async function renderPadEditor() {
   try {
     const d = await api(`/api/projects/${state.projectId}/scratchpads/${state.editingPad}`)
     const p = d.scratchpad || d
+    state.padCache[p.id] = p
     state.padRevision = p.revision
+    const edit = state.padMode === 'edit'
     $('main').innerHTML = `<div id="editor" class="open">
       <div class="bar">
         <button class="act small" onclick="state.editingPad=null;refresh()">‹ back</button>
         <span class="name">${esc(p.name || p.title)}</span>
-        <button class="act small" onclick="savePad()">save</button>
+        <button class="act small ${edit ? 'on' : ''}" onclick="state.padMode='${edit ? 'view' : 'edit'}';refresh()">${edit ? 'preview' : 'edit'}</button>
+        ${edit ? `<button class="act small" onclick="savePad()">save</button>` : `<button class="act small" onclick="padMenu(${p.id})">⋯</button>`}
       </div>
-      <textarea id="pad-content">${esc(p.content || '')}</textarea>
+      ${(p.tags || []).length ? `<div class="pad-tags">${(p.tags || []).map(esc).join(' · ')}</div>` : ''}
+      ${edit ? `<textarea id="pad-content">${esc(p.content || '')}</textarea>`
+             : `<div class="padview mdview">${p.content ? md(p.content) : '<div class="tv-none">empty — tap edit to write</div>'}</div>`}
     </div>`
   } catch (e) { state.editingPad = null; alert('failed: ' + e.message); refresh() }
 }
 async function savePad() {
   try {
     await api(`/api/projects/${state.projectId}/scratchpads/${state.editingPad}`, { method: 'PUT', json: { content: $('pad-content').value, expectedRevision: state.padRevision } })
-    state.editingPad = null
+    state.padMode = 'view'
   } catch (e) { alert('failed: ' + e.message) }
   refresh()
+}
+async function padRev(id) {
+  const d = await api(`/api/projects/${state.projectId}/scratchpads/${id}`)
+  return (d.scratchpad || d).revision
 }
 async function delPad(id) {
   if (!confirm('Delete scratchpad?')) return
   try {
-    const d = await api(`/api/projects/${state.projectId}/scratchpads/${id}`)
-    const rev = (d.scratchpad || d).revision
+    const rev = await padRev(id)
     await api(`/api/projects/${state.projectId}/scratchpads/${id}?expectedRevision=${rev}`, { method: 'DELETE' })
+    if (state.editingPad === id) state.editingPad = null
+  } catch (e) { alert('failed: ' + e.message) }
+  refresh()
+}
+async function renamePad(id) {
+  const p = state.padCache[id] || {}
+  const name = prompt('New name:', p.name || ''); if (!name || name === p.name) return
+  try { await api(`/api/projects/${state.projectId}/scratchpads/${id}/rename`, { json: { name, expectedRevision: await padRev(id) } }) }
+  catch (e) { alert('failed: ' + e.message) }
+  refresh()
+}
+async function padTags(id) {
+  const p = state.padCache[id] || {}
+  const v = prompt('Tags (comma separated):', (p.tags || []).join(', ')); if (v == null) return
+  const tags = [...new Set(v.split(',').map(s => s.trim().toLowerCase()).filter(Boolean))]
+  try { await api(`/api/projects/${state.projectId}/scratchpads/${id}`, { method: 'PUT', json: { tags, expectedRevision: await padRev(id) } }) }
+  catch (e) { alert('failed: ' + e.message) }
+  refresh()
+}
+async function archivePad(id, archive) {
+  try { await api(`/api/projects/${state.projectId}/scratchpads/${id}/${archive ? 'archive' : 'unarchive'}`, { method: 'POST' }) }
+  catch (e) { alert('failed: ' + e.message) }
+  if (archive && state.editingPad === id) state.editingPad = null
+  refresh()
+}
+function movePad(id) {
+  const from = state.projectId
+  openPicker('move to project…', async () =>
+    state.projects.filter(p => p.id !== from).map(p => ({ id: p.id, label: p.displayName || p.name, sub: p.path })),
+  async r => {
+    try { await mcp('scratchpad_transfer', { project_id: from, scratchpad_id: id, target_project_id: r.id, expected_revision: await padRev(id) }) }
+    catch (e) { alert('failed: ' + e.message) }
+    if (state.editingPad === id) state.editingPad = null
+    refresh()
+  })
+}
+function padMenu(id) {
+  const p = state.padCache[id] || { id }
+  showSheet(p.name || 'scratchpad', [
+    ...(state.editingPad !== id ? [{ label: 'open', fn: () => openPad(id) }] : []),
+    { label: 'rename…', fn: () => renamePad(id) },
+    { label: 'tags…', fn: () => padTags(id) },
+    { label: p.archived ? 'unarchive' : 'archive', fn: () => archivePad(id, !p.archived) },
+    { label: 'copy link', fn: () => copyText(soloLink(state.projectId, 'scratchpad', p.name, id), 'link copied') },
+    { label: 'copy content', fn: async () => { try { const d = await api(`/api/projects/${state.projectId}/scratchpads/${id}`); copyText((d.scratchpad || d).content || '') } catch (e) { alert(e.message) } } },
+    { label: 'move to project…', fn: () => movePad(id) },
+    { label: 'delete', fn: () => delPad(id), danger: true },
+  ])
+}
+
+/* ---------- timers scheduled from the phone ---------- */
+
+async function appendTimers() {
+  let timers = []
+  try { timers = (await mcp('timer_list', { project_id: state.projectId })).timers || [] } catch { return }
+  if (!timers.length) return
+  const el = document.createElement('div')
+  el.innerHTML = `<div class="sect">scheduled messages · ${timers.length}</div>` + timers.map(t => {
+    const due = t.due_at ? new Date(t.due_at) : null
+    const inMs = due ? due - Date.now() : null
+    return `<div class="card"><div class="card-row" style="cursor:default">
+      <span class="p-meta">
+        <div class="p-name" style="font-weight:400;font-size:13px;white-space:normal">${esc(t.body)}</div>
+        <div class="p-sub">→ process ${t.metadata?._solo_delivery_target_process_id ?? '?'} · ${t.paused_at ? 'paused' : inMs != null ? (inMs > 0 ? 'in ' + fmtUp(Math.round(inMs / 1000)) : 'due') : ''}${t.repeat_every_ms ? ' · every ' + fmtUp(Math.round(t.repeat_every_ms / 1000)) : ''}</div>
+      </span>
+      <button class="act small" onclick="mcp('${t.paused_at ? 'timer_resume' : 'timer_pause'}',{project_id:${state.projectId},timer_id:${t.id}}).then(refresh)">${t.paused_at ? 'resume' : 'pause'}</button>
+      <button class="x" onclick="mcp('timer_cancel',{project_id:${state.projectId},timer_id:${t.id}}).then(refresh)">✕</button>
+    </div></div>`
+  }).join('')
+  $('main').appendChild(el)
+}
+async function scheduleMessage(procId, name) {
+  const mins = Number(prompt(`Deliver to "${name}" in how many minutes?`, '30'))
+  if (!mins || mins <= 0) return
+  const body = prompt('Message (typed into the agent verbatim as a new turn):')
+  if (!body) return
+  const loop = confirm('Repeat every ' + mins + ' min? (cancel = once)')
+  try {
+    await mcp('timer_set', { project_id: state.projectId, delivery_process_id: procId, delay_ms: Math.round(mins * 60000), body, loop })
+    toast('scheduled ✓')
   } catch (e) { alert('failed: ' + e.message) }
   refresh()
 }
 
+// detected ports/urls for a process, rewritten so they resolve from the phone
+async function showPorts(procId, name, projectId) {
+  try {
+    const list = await mcp('services_list', { project_id: projectId })
+    const svc = (Array.isArray(list) ? list : list.services || []).find(s => s.process?.processId === procId)
+    const ports = svc?.ports || []
+    if (!ports.length) return alert('no ports detected for ' + name)
+    showSheet(`${name} · ports`, ports.map(p => {
+      let u = p.url
+      try { const x = new URL(p.url); x.hostname = location.hostname; u = x.toString() } catch {}
+      return { label: `${p.display || ''} ${p.isPublic ? '' : '(local)'} → ${u}`, fn: () => window.open(u, '_blank') }
+    }))
+  } catch (e) { alert('failed: ' + e.message) }
+}
+
 /* ---------- main loop ---------- */
 
-async function refresh() {
+// refreshes are serialized: an older, slower render (e.g. agent titles) must
+// not land after a newer one and overwrite the tab the user just switched to
+let refreshQ = Promise.resolve()
+function refresh() { return (refreshQ = refreshQ.then(refreshNow, refreshNow)) }
+async function refreshNow() {
   try {
     if (!state.projects.length) await loadProjects()
     if (!state.agentTools.length) {
@@ -1631,13 +2403,199 @@ if (location.hash.startsWith('#agent-')) {
   }, 800)
 }
 
+/* ---------- call mode: talk to the active agent, hear its <say> lines ---------- */
+// One agent at a time. The server flags the agent's claude session so a hook
+// asks it for <say>…</say> lines; we poll them, speak them with the phone's
+// voice, then listen (phone speech recognition) and send what you say after a
+// pause. The mic is off while the agent speaks so it doesn't hear itself.
+const callUI = { active: false, procId: null, pid: null, name: '', since: 0, phase: 'idle',
+  queue: [], speaking: false, rec: null, heard: '', interim: '', silenceT: null, pollT: null,
+  wakeLock: null, line: '', recRestarts: 0 }
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition
+
+function callBtnHTML(id, pid, name) {
+  const on = callUI.active && callUI.procId === id
+  return `<button class="act small" id="callbtn" onclick="${on ? 'callEnd()' : `callStart(${id},${pid},'${esc(name).replace(/'/g, '&#39;')}')`}">${on ? 'end call' : 'call'}</button>`
+}
+function callRender() {
+  const bar = $('callbar')
+  if (!bar) return
+  bar.className = callUI.active ? 'on ' + callUI.phase : ''
+  if (!callUI.active) { bar.innerHTML = ''; return }
+  const phaseLabel = { listening: 'listening…', speaking: 'speaking', thinking: 'working', idle: 'on call', paused: 'tap 🎤 to talk' }[callUI.phase] || callUI.phase
+  const text = callUI.phase === 'listening' ? (callUI.heard + ' ' + callUI.interim).trim() || 'say something — sends after a pause' : callUI.line
+  bar.innerHTML = `
+    <button class="mic ${callUI.phase === 'listening' ? 'live' : ''}" onclick="callMicTap()" title="talk / send now">🎤</button>
+    <span class="cb-meta" onclick="callOpen()">
+      <div class="cb-phase">${esc(callUI.name)} · ${esc(phaseLabel)}</div>
+      <div class="cb-text">${esc(text || '')}</div>
+    </span>
+    ${callUI.speaking ? '<button onclick="callSkip()" title="skip">⏭</button>' : ''}
+    <button class="end" onclick="callEnd()" title="end call">✕</button>`
+  const b = $('callbtn')
+  if (b && state.term != null) b.outerHTML = callBtnHTML(state.term, callUI.pid, callUI.name)
+}
+function callOpen() {
+  if (!callUI.active || state.term === callUI.procId) return
+  openTerm(callUI.procId, callUI.name, true, callUI.pid)
+}
+function callSetPhase(p) { callUI.phase = p; callRender() }
+
+async function callStart(procId, pid, name) {
+  if (callUI.active) await callEnd(true)
+  // unlock speech synthesis inside the tap gesture (mobile browsers require it)
+  try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance('')) } catch {}
+  let d
+  try { d = await api('/call', { json: { procId, pid, on: true } }) }
+  catch (e) { alert('call failed: ' + e.message); return }
+  Object.assign(callUI, { active: true, procId, pid, name, since: d.seq, queue: [], heard: '', interim: '', line: '' })
+  try { callUI.wakeLock = await navigator.wakeLock?.request('screen') } catch {}
+  clearInterval(callUI.pollT)
+  callUI.pollT = setInterval(callPoll, 900)
+  callSpeak('Call started with ' + name + '.')
+  callUI.afterSpeech = 'listen'
+}
+async function callEnd(quiet) {
+  callUI.active = false
+  clearInterval(callUI.pollT)
+  callStopListening()
+  try { speechSynthesis.cancel() } catch {}
+  callUI.queue = []; callUI.speaking = false
+  try { await callUI.wakeLock?.release() } catch {}
+  callUI.wakeLock = null
+  if (!quiet) api('/call', { json: { on: false } }).catch(() => {})
+  callRender()
+}
+async function callPoll() {
+  if (!callUI.active) return
+  let d
+  try { d = await api('/call?since=' + callUI.since) } catch { return }
+  if (!d.active || d.procId !== callUI.procId) { callEnd(true); return }
+  for (const e of d.events) {
+    callUI.since = Math.max(callUI.since, e.seq)
+    if (e.kind === 'idle') { callUI.afterSpeech = 'listen'; if (!callUI.speaking && !callUI.queue.length) callListen() }
+    else if (e.text) callSpeak(e.text)
+  }
+}
+
+function callSpeak(text) {
+  callUI.queue.push(text)
+  if (!callUI.speaking) callNextUtterance()
+}
+function callNextUtterance() {
+  const text = callUI.queue.shift()
+  if (!text) {
+    callUI.speaking = false
+    if (callUI.active && callUI.afterSpeech === 'listen') { callUI.afterSpeech = null; callListen() }
+    else if (callUI.active && callUI.phase === 'speaking') callSetPhase('thinking')
+    return
+  }
+  callStopListening()
+  callUI.speaking = true
+  callUI.line = text
+  callSetPhase('speaking')
+  const u = new SpeechSynthesisUtterance(text)
+  u.lang = navigator.language || 'en-AU'
+  u.rate = Number(localStorage.getItem('callRate') || 1.08)
+  const v = speechSynthesis.getVoices().find(v => v.lang === u.lang && /google|natural|premium|enhanced/i.test(v.name))
+  if (v) u.voice = v
+  u.onend = u.onerror = () => callNextUtterance()
+  speechSynthesis.speak(u)
+}
+function callSkip() { callUI.queue = []; try { speechSynthesis.cancel() } catch {} }
+
+function callListen() {
+  if (!callUI.active) return
+  if (!SR) { callUI.line = 'speech recognition not supported in this browser'; callSetPhase('paused'); return }
+  callStopListening()
+  callUI.heard = ''; callUI.interim = ''; callUI.recRestarts = 0
+  callSetPhase('listening')
+  callStartRec()
+}
+function callStartRec() {
+  const rec = new SR()
+  rec.lang = navigator.language || 'en-AU'
+  rec.continuous = true
+  rec.interimResults = true
+  rec.onresult = ev => {
+    let interim = ''
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const r = ev.results[i]
+      if (r.isFinal) callUI.heard = (callUI.heard + ' ' + r[0].transcript).trim()
+      else interim += r[0].transcript
+    }
+    callUI.interim = interim
+    callRender()
+    // send after a pause in speech
+    clearTimeout(callUI.silenceT)
+    if (callUI.heard && !interim) callUI.silenceT = setTimeout(callSendHeard, Number(localStorage.getItem('callPauseMs') || 1600))
+  }
+  rec.onerror = ev => { if (ev.error === 'not-allowed') { callUI.line = 'microphone blocked'; callUI.rec = null; callSetPhase('paused') } }
+  rec.onend = () => {
+    // Android ends continuous recognition on its own after a while: restart
+    // while we're still meant to be listening (capped, then wait for a tap)
+    if (callUI.rec !== rec) return
+    callUI.rec = null
+    if (callUI.active && callUI.phase === 'listening') {
+      if (callUI.heard) callSendHeard()
+      else if (++callUI.recRestarts <= 8) callStartRec()
+      else { callUI.line = 'mic timed out'; callSetPhase('paused') }
+    }
+  }
+  callUI.rec = rec
+  try { rec.start() } catch {}
+}
+function callStopListening() {
+  clearTimeout(callUI.silenceT)
+  const r = callUI.rec
+  callUI.rec = null
+  if (r) { try { r.abort() } catch {} }
+}
+async function callSendHeard() {
+  clearTimeout(callUI.silenceT)
+  const text = (callUI.heard + ' ' + callUI.interim).trim()
+  callStopListening()
+  callUI.heard = ''; callUI.interim = ''
+  if (!text) { callSetPhase('paused'); return }
+  if (/^(cancel|never ?mind|scratch that)[.!]?$/i.test(text)) { callListen(); return }
+  if (/^(end|hang up|stop)( the)? call[.!]?$/i.test(text)) { callEnd(); return }
+  callUI.line = '“' + text + '”'
+  callSetPhase('thinking')
+  try { await api('/input', { json: { processId: callUI.procId, input: text, submit: true } }) }
+  catch (e) { callUI.line = 'send failed: ' + e.message; callSetPhase('paused') }
+}
+function callMicTap() {
+  if (!callUI.active) return
+  if (callUI.phase === 'listening') { if ((callUI.heard + callUI.interim).trim()) callSendHeard(); else { callStopListening(); callSetPhase('paused') } return }
+  callSkip()   // barge in: stop speaking, listen now
+  try { speechSynthesis.speak(new SpeechSynthesisUtterance('')) } catch {}   // unlock audio after a reload
+  callUI.afterSpeech = null
+  callListen()
+}
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && callUI.active && !callUI.wakeLock) {
+    try { callUI.wakeLock = await navigator.wakeLock?.request('screen') } catch {}
+  }
+})
+// a call left running on the server after a reload: show it, but audio needs a tap
+api('/call').then(d => {
+  if (!d.active || callUI.active) return
+  api('/api/processes').then(p => {
+    const a = p.processes.find(x => x.id === d.procId)
+    Object.assign(callUI, { active: true, procId: d.procId, pid: a?.pid || 0, name: a?.name || 'agent', since: d.seq, line: 'tap 🎤 to resume audio' })
+    clearInterval(callUI.pollT)
+    callUI.pollT = setInterval(callPoll, 900)
+    callSetPhase('paused')
+  })
+}).catch(() => {})
+
 refresh()
 setInterval(() => {
   // full-screen terminal open: its own fast timer handles output polling
   if (state.term != null) return
   // don't clobber typing: skip auto-refresh while an input/textarea has focus or editor is open
   const a = document.activeElement
-  if (state.editingPad != null || (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT'))) return
+  if (state.editingPad != null || state.todoOpen != null || $('picker').classList.contains('open') || $('sheet').classList.contains('open') || (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT'))) return
   refresh()
 }, 2500)
 </script>

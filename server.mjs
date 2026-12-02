@@ -6,7 +6,7 @@
 
 import http from 'node:http'
 import { spawn, execFile } from 'node:child_process'
-import { readdirSync, statSync, writeFileSync, existsSync, openSync, readSync, closeSync, unlinkSync, realpathSync, watch as fsWatch } from 'node:fs'
+import { readdirSync, statSync, writeFileSync, existsSync, openSync, readSync, closeSync, unlinkSync, realpathSync, watch as fsWatch, mkdirSync, createReadStream } from 'node:fs'
 import { promisify } from 'node:util'
 import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
@@ -41,6 +41,8 @@ if (!auth.secret) auth.secret = crypto.randomBytes(32).toString('hex')
 if (!auth.vapid) auth.vapid = webpush.generateVAPIDKeys()
 auth.credentials = auth.credentials || []
 if (auth.notifyEnabled == null) auth.notifyEnabled = true
+// home-list pins: 'proc:<processId>' or 'project:<projectId>' (all its live agents)
+if (!Array.isArray(auth.pins)) auth.pins = []
 auth.pushSubs = auth.pushSubs || []
 function saveAuth() { writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2), { mode: 0o600 }) }
 saveAuth()
@@ -170,11 +172,29 @@ function notifyOnce(tag, payload, { push = true } = {}) {
   if (notifLog.length > 100) notifLog.splice(0, notifLog.length - 100)
   if (push && auth.notifyEnabled) sendPushAll({ ...payload, tag })
 }
+// solo's /api/processes paginates (default 50, max 500); walk every page so
+// callers never silently lose processes past the first page
+async function allProcesses(search = '') {
+  const { base, token } = solo()
+  const params = new URLSearchParams(search)
+  params.delete('offset'); params.set('limit', '500')
+  let offset = 0, first = null, processes = []
+  for (let i = 0; i < 20; i++) {
+    params.set('offset', String(offset))
+    const r = await fetch(`${base}/api/processes?${params}`, { headers: { authorization: `Bearer ${token}` } })
+    const j = await r.json()
+    if (!r.ok || !j.data) throw Object.assign(new Error(j.error?.message || 'solo error'), { status: r.status, body: j })
+    first ??= j
+    processes = processes.concat(j.data.processes || [])
+    if (!j.data.hasMore || j.data.nextOffset == null) break
+    offset = j.data.nextOffset
+  }
+  return { ...first, data: { ...first.data, processes, offset: 0, limit: processes.length, hasMore: false, nextOffset: null } }
+}
 async function watchTick() {
   try {
     const { base, token } = solo()
-    const r = await fetch(base + '/api/processes', { headers: { authorization: `Bearer ${token}` } })
-    const procs = (await r.json()).data.processes
+    const procs = (await allProcesses()).data.processes
     for (const p of procs) {
       const prev = watch.procStatus[p.id]
       if (watch.primed && (prev === 'running' || prev === 'starting') && (p.status === 'exited' || p.status === 'failed')) {
@@ -277,6 +297,10 @@ function mcpConnect() {
     clientInfo: { name: 'solo-remote', version: '1' },
   }).then(() => {
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
+    // actor-scoped tools (timers, todo blockers/locks) refuse anonymous callers:
+    // identify as a stable external actor so phone-made timers and locks survive
+    // helper respawns and are attributed consistently
+    return state.request('tools/call', { name: 'identify_session', arguments: { external: { agent_id: ACTOR_ID, name: ACTOR_NAME } } }).catch(() => {})
   })
   child.on('exit', () => {
     for (const p of pending.values()) p.reject(new Error('mcp exited'))
@@ -304,10 +328,31 @@ async function mcpCall(tool, args, retried) {
   }
 }
 
+// --- actor identity for todo / scratchpad mutations ---
+// Solo stamps comments and edits with these headers, so phone edits show up
+// in the desktop UI as "Remote" rather than an anonymous API caller. The id
+// is stable per install (derived from the session secret).
+const ACTOR_ID = 'remote-' + crypto.createHash('sha256').update(auth.secret).digest('hex').slice(0, 16)
+const ACTOR_NAME = (process.env.SOLO_ACTOR_NAME || 'Remote').slice(0, 60)
+
+// --- MCP passthrough for capabilities the HTTP API lacks ---
+// Only these tools are reachable from the phone; everything else stays
+// server-side. Arguments are forwarded verbatim (the helper validates them).
+const MCP_ALLOWED = new Set([
+  'todo_tags_list', 'todo_add_blocker', 'todo_remove_blocker', 'todo_set_blockers',
+  'todo_transfer', 'todo_lock', 'todo_unlock',
+  'scratchpad_transfer', 'scratchpad_tags_list',
+  'timer_set', 'timer_list', 'timer_cancel', 'timer_pause', 'timer_resume',
+  'get_process_ports', 'services_list', 'clear_output',
+  'list_workspaces',
+])
+
 // --- tee log location ---
 // stable dir survives macOS /tmp purging (which permanently kills color for
 // live sessions: script's deleted-but-open fd can't be re-attached)
 const TEE_DIR = path.join(process.env.HOME, '.solo-remote-tee')
+const UPLOAD_DIR = path.join(process.env.HOME, '.solo-remote-uploads')   // phone → mac file drops
+const UPLOAD_MAX = 50 * 1024 * 1024
 function teePath(pid) {
   const a = path.join(TEE_DIR, pid + '.log')
   if (existsSync(a)) return a
@@ -323,19 +368,28 @@ try {
 } catch {}
 
 // --- pty sizing helpers ---
+async function ptyOf(pid) {
+  const t = (await run('ps', ['-o', 'tty=', '-p', String(pid)])).stdout.trim()
+  return t && t !== '??' ? t : null
+}
+// the wrapped session's pty: the root pid (or its shell) sits on solo's outer
+// pty and exec's script(1), whose child owns a fresh inner pty. Breadth-first,
+// take the *shallowest* descendant on a tty that differs from the root's —
+// deeper ptys belong to things the agent itself spawned (nested script,
+// expect, a sub-agent's terminal) and must not be touched
 async function innerTty(pid) {
-  let pids = [pid], tty = null
+  const outer = await ptyOf(pid)
+  let pids = [pid]
   for (let d = 0; d < 4 && pids.length; d++) {
     const kids = (await Promise.all(pids.map(p => run('pgrep', ['-P', String(p)]).catch(() => ({ stdout: '' })))))
       .flatMap(r => r.stdout.split('\n').filter(Boolean))
     for (const k of kids) {
-      const t = (await run('ps', ['-o', 'tty=', '-p', k])).stdout.trim()
-      if (t && t !== '??') tty = t
+      const t = await ptyOf(k)
+      if (t && t !== outer) return t
     }
     pids = kids
   }
-  if (!tty) throw new Error('no tty')
-  return tty
+  throw new Error('no tty')
 }
 async function resizeInner(pid, cols, rows) {
   const tty = await innerTty(pid)
@@ -356,21 +410,78 @@ async function outerSize(pid) {
   return { rows: sz[0], cols: sz[1] }
 }
 
-// auto-restore: if the phone vanished without closing the terminal (app
-// killed, tab discarded), hand resized ptys back to desktop dimensions
-// once the viewing heartbeat has gone stale
-const resizedPids = new Map()   // pid -> last resize ms
-setInterval(async () => {
-  if (!resizedPids.size) return
-  if (Date.now() - viewing.at < 60000) return   // phone still active
-  for (const [pid] of [...resizedPids]) {
-    resizedPids.delete(pid)
-    try {
-      const o = await outerSize(pid)
-      await resizeInner(pid, o.cols, o.rows)
-    } catch {}
+// --- desktop size mirror ---
+// macOS script(1) never forwards SIGWINCH: the inner pty keeps whatever size
+// it had when the session started, so dragging solo's sidebar (or any desktop
+// resize) never reaches a wrapped claude. Poll every live wrapped session and
+// copy the outer (solo) size onto the inner pty whenever they disagree —
+// unless the phone currently holds that pty at its own dimensions. This also
+// covers a vanished phone (app killed, tab discarded): once the viewing
+// heartbeat goes stale the pty snaps back to desktop size on the next tick.
+const held = { pid: null, at: 0 }   // pty the phone has resized for itself
+function isHeld(pid) { return held.pid === pid && Date.now() - held.at < 45000 }
+const ttyCache = new Map()   // pid -> { inner, outer, at } | { failed: true, at }
+async function ttysFor(pid) {
+  const hit = ttyCache.get(pid)
+  if (hit && Date.now() - hit.at < 60000) {
+    if (hit.failed) throw new Error('no tty (cached)')
+    return hit
   }
-}, 30000)
+  try {
+    const outer = await ptyOf(pid)
+    if (!outer) throw new Error('no outer tty')
+    const inner = await innerTty(pid)
+    const v = { inner, outer, at: Date.now() }
+    ttyCache.set(pid, v)
+    return v
+  } catch (e) {
+    // e.g. the wrapped claude exited but its shell lives on: don't walk the
+    // process tree again every tick
+    ttyCache.set(pid, { failed: true, at: Date.now() })
+    throw e
+  }
+}
+async function ttySize(tty) {
+  const sz = (await run('stty', ['-f', '/dev/' + tty, 'size'])).stdout.trim().split(/\s+/).map(Number)
+  return { rows: sz[0] || 0, cols: sz[1] || 0 }
+}
+function wrappedPids() {
+  const pids = new Set()
+  for (const dir of [TEE_DIR, '/tmp']) {
+    let files = []
+    try { files = readdirSync(dir) } catch { continue }
+    for (const f of files) {
+      const m = dir === TEE_DIR ? /^(\d+)\.log$/.exec(f) : /^solo-tee-(\d+)\.log$/.exec(f)
+      if (!m) continue
+      const pid = Number(m[1])
+      try { process.kill(pid, 0); pids.add(pid) } catch {}
+    }
+  }
+  return pids
+}
+let mirroring = false
+async function mirrorSizes() {
+  if (mirroring) return
+  mirroring = true
+  try {
+    for (const pid of wrappedPids()) {
+      if (isHeld(pid)) continue
+      try {
+        const t = await ttysFor(pid)
+        const [o, i] = await Promise.all([ttySize(t.outer), ttySize(t.inner)])
+        if (!o.rows || !o.cols) continue   // desktop pty not sized yet
+        if (o.rows === i.rows && o.cols === i.cols) continue
+        await run('stty', ['-f', '/dev/' + t.inner, 'rows', String(o.rows), 'columns', String(o.cols)])
+      } catch (e) {
+        // a stale cached tty (session restarted under the same root pid)
+        // re-resolves next tick; resolution failures stay negatively cached
+        const c = ttyCache.get(pid)
+        if (c && !c.failed) ttyCache.delete(pid)
+      }
+    }
+  } finally { mirroring = false }
+}
+setInterval(mirrorSizes, 2000)
 
 // --- agent titles ---
 // Solo shows AI-generated session titles in its sidebar but doesn't expose them
@@ -385,26 +496,41 @@ async function claudeInfo(pid) {
   if (hit && Date.now() - hit.at < 20000) return hit
   let title = null, sessionId = null, file = null, infoCwd = null
   try {
-    // find the claude process: the pty pid itself, or a direct child
+    // find the claude process: the pty pid itself, or a direct child. Match
+    // on argv[0] only — the colour wrapper's own line (`script -qF … claude
+    // --resume`) mentions claude too, and taking the wrapper's pid instead of
+    // the child's misses the per-pid session registry below
+    const isClaude = c => /^(\S*\/)?claude(\s|$)/.test(c)
     let cmd = (await run('ps', ['-o', 'command=', '-p', String(pid)])).stdout.trim()
     let cpid = pid
-    if (!/\bclaude\b/.test(cmd)) {
+    if (!isClaude(cmd)) {
       const kids = (await run('pgrep', ['-P', String(pid)]).catch(() => ({ stdout: '' }))).stdout.split('\n').filter(Boolean)
       for (const k of kids) {
         const kcmd = (await run('ps', ['-o', 'command=', '-p', k])).stdout.trim()
-        if (/\bclaude\b/.test(kcmd)) { cmd = kcmd; cpid = Number(k); break }
+        if (isClaude(kcmd)) { cmd = kcmd; cpid = Number(k); break }
       }
     }
-    if (!/\bclaude\b/.test(cmd)) throw new Error('not a claude agent')
+    if (!isClaude(cmd)) throw new Error('not a claude agent')
 
-    const cwdOut = (await run('lsof', ['-a', '-p', String(cpid), '-d', 'cwd', '-Fn'])).stdout
-    const cwd = (cwdOut.split('\n').find(l => l.startsWith('n')) || '').slice(1)
+    // Claude Code (2.1.287+) registers every live process in
+    // ~/.claude/sessions/<pid>.json with its exact sessionId + cwd — the only
+    // reliable mapping when several agents in one project were started with a
+    // bare `claude --resume` (the mtime heuristic below then picks the same
+    // file for all of them)
+    let reg = null
+    try { reg = JSON.parse(readFileSync(`${process.env.HOME}/.claude/sessions/${cpid}.json`, 'utf8')) } catch {}
+    let cwd = reg?.cwd
+    if (!cwd) {
+      const cwdOut = (await run('lsof', ['-a', '-p', String(cpid), '-d', 'cwd', '-Fn'])).stdout
+      cwd = (cwdOut.split('\n').find(l => l.startsWith('n')) || '').slice(1)
+    }
     if (!cwd) throw new Error('no cwd')
     infoCwd = cwd
     const dir = `${process.env.HOME}/.claude/projects/${cwd.replace(/[\/.]/g, '-')}`
 
     const m = cmd.match(/--resume[= ]+([0-9a-f-]{36})/) || cmd.match(/--session-id[= ]+([0-9a-f-]{36})/i)
-    if (m) file = `${dir}/${m[1]}.jsonl`
+    if (/^[0-9a-f-]{36}$/i.test(reg?.sessionId || '')) file = `${dir}/${reg.sessionId}.jsonl`
+    else if (m) file = `${dir}/${m[1]}.jsonl`
     else {
       // no explicit session id: pick the session file most recently written
       // since this process started (covers fresh sessions and bare --resume)
@@ -426,6 +552,96 @@ async function claudeInfo(pid) {
   titleCache.set(pid, info)
   return info
 }
+
+// --- call mode: one agent at a time speaks to the phone ---
+// Turning it on drops a flag file named after the agent's claude session id;
+// the UserPromptSubmit hook (tools/call-mode-hook.mjs) sees it and asks claude
+// to put spoken lines in <say>…</say>. We tail the session .jsonl and queue
+// those lines for the phone to speak. A turn that ends without any <say>
+// falls back to a trimmed version of its last text.
+const CALL_DIR = `${process.env.HOME}/.solo-remote/call`
+mkdirSync(CALL_DIR, { recursive: true })
+let call = null   // { procId, pid, sessionId, file, offset, partial, seq, events, turnSaid, turnText, lastResolve }
+let callSeq = 0
+function clearCallFlags() {
+  for (const f of readdirSync(CALL_DIR)) { try { unlinkSync(`${CALL_DIR}/${f}`) } catch {} }
+}
+clearCallFlags()   // a restart ends any call
+function speakable(text) {
+  return text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/https?:\/\/\S+/g, 'a link')
+    .replace(/[*_#>|]+/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\s+/g, ' ').trim()
+}
+function fallbackLine(text) {
+  const t = speakable(text)
+  const sentences = t.match(/[^.!?]+[.!?]+/g) || [t]
+  let out = ''
+  for (const s of sentences) { if ((out + s).length > 280 && out) break; out += s }
+  return out.trim().slice(0, 320)
+}
+function callPush(text, kind) {
+  if (!call || !text) return
+  call.events.push({ seq: ++callSeq, text, kind, at: Date.now() })
+  if (call.events.length > 50) call.events.splice(0, call.events.length - 50)
+}
+async function callAttach(pid) {
+  titleCache.delete(pid)
+  const info = await claudeInfo(pid)
+  if (!info.file || !info.sessionId) throw new Error('could not find this agent\'s claude session')
+  return info
+}
+async function callTick() {
+  if (!call) return
+  try {
+    // /clear or a resume moves the agent to a new session file: follow it
+    if (Date.now() - call.lastResolve > 5000) {
+      call.lastResolve = Date.now()
+      const info = await claudeInfo(call.pid).catch(() => null)
+      if (call && info?.sessionId && info.sessionId !== call.sessionId) {
+        clearCallFlags()
+        writeFileSync(`${CALL_DIR}/${info.sessionId}`, String(call.procId))
+        Object.assign(call, { sessionId: info.sessionId, file: info.file, offset: existsSync(info.file) ? statSync(info.file).size : 0, partial: '' })
+      }
+    }
+    if (!call || !existsSync(call.file)) return
+    const size = statSync(call.file).size
+    if (size < call.offset) call.offset = 0
+    if (size === call.offset) return
+    const fd = openSync(call.file, 'r')
+    const buf = Buffer.alloc(size - call.offset)
+    readSync(fd, buf, 0, buf.length, call.offset)
+    closeSync(fd)
+    call.offset = size
+    const lines = (call.partial + buf.toString('utf8')).split('\n')
+    call.partial = lines.pop()
+    for (const line of lines) {
+      let d; try { d = JSON.parse(line) } catch { continue }
+      const m = d.message
+      if (d.type === 'user' && !d.isMeta && typeof m?.content === 'string') { call.turnSaid = false; call.turnText = ''; call.turnEnded = false; continue }
+      if (d.type !== 'assistant' || !Array.isArray(m?.content)) continue
+      for (const c of m.content) {
+        if (c.type !== 'text' || !c.text) continue
+        call.turnText = c.text
+        for (const [, say] of c.text.matchAll(/<say>([\s\S]*?)<\/say>/g)) {
+          const t = speakable(say)
+          if (t) { callPush(t, 'say'); call.turnSaid = true }
+        }
+      }
+      // each content block is its own line and the thinking block carries
+      // end_turn too: only the line holding the final text ends the turn
+      if (m.stop_reason === 'end_turn' && !call.turnEnded && m.content.some(c => c.type === 'text' && c.text)) {
+        if (!call.turnSaid && call.turnText) callPush(fallbackLine(call.turnText.replace(/<\/?say>/g, '')), 'summary')
+        call.events.push({ seq: ++callSeq, kind: 'idle', at: Date.now() })
+        call.turnEnded = true
+      }
+    }
+  } catch {}
+}
+setInterval(callTick, 600)
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
@@ -606,14 +822,87 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
+  if (url.pathname === '/upload' && req.method === 'POST') {
+    // phone → mac file drop (photos, screenshots, anything): saved under
+    // ~/.solo-remote-uploads; the absolute path goes into the composer and
+    // claude reads it like any other file (images included)
+    try {
+      const name = (url.searchParams.get('name') || 'file').replace(/[^\w.-]+/g, '_').replace(/^\.+/, '').slice(-80) || 'file'
+      const chunks = []
+      let size = 0
+      await new Promise((ok, err) => {
+        req.on('data', c => {
+          size += c.length
+          if (size > UPLOAD_MAX) { err(new Error('file too large (50MB max)')); req.destroy() } else chunks.push(c)
+        })
+        req.on('end', ok)
+        req.on('error', err)
+      })
+      mkdirSync(UPLOAD_DIR, { recursive: true })
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-')
+      const full = path.join(UPLOAD_DIR, `${stamp}-${name}`)
+      writeFileSync(full, Buffer.concat(chunks))
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, data: { path: full, size } }))
+    } catch (e) {
+      res.writeHead(400, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error: String(e.message || e) }))
+    }
+    return
+  }
+
   if (url.pathname === '/viewing' && req.method === 'POST') {
     try {
-      const { procId } = JSON.parse(await readBody(req))
+      const { procId, pid } = JSON.parse(await readBody(req))
       viewing.procId = procId ?? null
       viewing.at = Date.now()
+      // heartbeat keeps the phone's hold on the pty alive
+      if (pid && held.pid === Number(pid)) held.at = Date.now()
     } catch {}
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ ok: true, data: {} }))
+    return
+  }
+
+  if (url.pathname === '/call') {
+    try {
+      if (req.method === 'POST') {
+        const { procId, pid, on } = JSON.parse(await readBody(req))
+        clearCallFlags()
+        call = null
+        if (on) {
+          const info = await callAttach(Number(pid))
+          writeFileSync(`${CALL_DIR}/${info.sessionId}`, String(procId))
+          call = { procId: Number(procId), pid: Number(pid), sessionId: info.sessionId, file: info.file,
+            offset: existsSync(info.file) ? statSync(info.file).size : 0, partial: '', events: [],
+            turnSaid: false, turnText: '', lastResolve: Date.now() }
+        }
+      }
+      const since = Number(url.searchParams.get('since') || 0)
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, data: call
+        ? { active: true, procId: call.procId, seq: callSeq, events: call.events.filter(e => e.seq > since) }
+        : { active: false, seq: callSeq, events: [] } }))
+    } catch (e) {
+      res.writeHead(400, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error: String(e.message || e) }))
+    }
+    return
+  }
+
+  if (url.pathname === '/pins') {
+    if (req.method === 'POST') {
+      try {
+        const { key, pinned } = JSON.parse(await readBody(req))
+        if (typeof key === 'string' && /^(proc|project):\d+$/.test(key)) {
+          auth.pins = auth.pins.filter(k => k !== key)
+          if (pinned) auth.pins.push(key)
+          saveAuth()
+        }
+      } catch {}
+    }
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: true, data: { pins: auth.pins } }))
     return
   }
 
@@ -642,6 +931,35 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
+  if (url.pathname === '/mcp' && req.method === 'POST') {
+    try {
+      const { tool, args } = JSON.parse(await readBody(req))
+      if (!MCP_ALLOWED.has(tool)) throw new Error('tool not allowed: ' + tool)
+      const r = await mcpCall(tool, args || {})
+      const text = r.content?.[0]?.text ?? ''
+      let data
+      try { data = JSON.parse(text) } catch { data = { text } }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, data }))
+    } catch (e) {
+      res.writeHead(502, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error: String(e.message || e) }))
+    }
+    return
+  }
+
+  if (url.pathname === '/api/processes' && req.method === 'GET' && !url.searchParams.has('limit')) {
+    try {
+      const d = await allProcesses(url.search)
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(d))
+    } catch (e) {
+      res.writeHead(e.status || 502, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(e.body || { ok: false, error: 'solo unreachable', detail: String(e.message || e) }))
+    }
+    return
+  }
+
   if (url.pathname.startsWith('/api/')) {
     try {
       const { base, token } = solo()
@@ -658,8 +976,11 @@ const server = http.createServer(async (req, res) => {
         headers: {
           authorization: `Bearer ${token}`,
           ...(req.headers['content-type'] ? { 'content-type': req.headers['content-type'] } : {}),
+          // attribute todo/scratchpad writes to the phone (shown on comments)
+          ...(req.method !== 'GET' && req.method !== 'HEAD' ? { 'x-solo-actor-id': ACTOR_ID, 'x-solo-actor-name': ACTOR_NAME } : {}),
         },
         body: body?.length ? body : undefined,
+
       })
       res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') || 'application/json' })
       res.end(Buffer.from(await upstream.arrayBuffer()))
@@ -718,22 +1039,11 @@ const server = http.createServer(async (req, res) => {
           if (osz[0] && osz[1]) { info.outerRows = osz[0]; info.outerCols = osz[1] }
         }
       } catch {}
-      // pty size: find a descendant on a ttys* terminal
-      let pids = [pid]
-      for (let d = 0; d < 3 && pids.length; d++) {
-        const kids = (await Promise.all(pids.map(p => run('pgrep', ['-P', String(p)]).catch(() => ({ stdout: '' })))))
-          .flatMap(r => r.stdout.split('\n').filter(Boolean))
-        for (const k of kids) {
-          const tty = (await run('ps', ['-o', 'tty=', '-p', k])).stdout.trim()
-          if (tty && tty !== '??') {
-            const sz = (await run('stty', ['-f', '/dev/' + tty, 'size'])).stdout.trim().split(/\s+/).map(Number)
-            if (sz[0] && sz[1]) { info.rows = sz[0]; info.cols = sz[1] }
-            break
-          }
-        }
-        if (info.rows) break
-        pids = kids
-      }
+      // inner pty size (the one the wrapped claude actually renders to)
+      try {
+        const sz = await ttySize(await innerTty(pid))
+        if (sz.rows && sz.cols) { info.rows = sz.rows; info.cols = sz.cols }
+      } catch {}
     } catch {}
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ ok: true, data: info }))
@@ -742,17 +1052,25 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/resize' && req.method === 'POST') {
     // resize the wrapped session's inner pty so the TUI reflows to the
-    // viewer's dimensions (solo's outer pty is untouched)
+    // viewer's dimensions (solo's outer pty is untouched). The phone then
+    // "holds" that pty: the desktop mirror leaves it alone until the phone
+    // releases it ({ restore: true }) or its heartbeat goes stale.
     try {
       const body = JSON.parse(await readBody(req))
-      const { pid, cols, rows } = body
-      if (!pid || !cols || !rows || cols < 20 || rows < 5 || cols > 500 || rows > 600) throw new Error('bad dims')
-      const r2 = await resizeInner(Number(pid), cols, rows)
-      // track resized ptys so a vanished phone (no clean close) still gets
-      // its desktop size back — unless this resize IS the restore
-      const outer = await outerSize(Number(pid)).catch(() => null)
-      if (outer && outer.rows === rows && outer.cols === cols) resizedPids.delete(Number(pid))
-      else resizedPids.set(Number(pid), Date.now())
+      const pid = Number(body.pid)
+      if (!pid) throw new Error('bad pid')
+      let { cols, rows } = body
+      if (body.restore) {
+        // hand back to the desktop at its *current* size (it may have been
+        // resized while the phone had the pty)
+        ;({ cols, rows } = await outerSize(pid))
+        if (held.pid === pid) held.pid = null
+      } else {
+        if (!cols || !rows || cols < 20 || rows < 5 || cols > 500 || rows > 600) throw new Error('bad dims')
+        held.pid = pid; held.at = Date.now()
+        viewing.at = Date.now()
+      }
+      const r2 = await resizeInner(pid, cols, rows)
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ok: true, data: { tty: r2.tty, rows, cols } }))
     } catch (e) {
@@ -912,9 +1230,48 @@ const server = http.createServer(async (req, res) => {
       if (full !== root && !full.startsWith(root + '/')) throw new Error('outside project')
       const st = statSync(full)
       if (!st.isFile()) throw new Error('not a file')
-      if (st.size > 512 * 1024) throw new Error('file too large to preview')
+      const imageMime = {
+        png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+        webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon', bmp: 'image/bmp', avif: 'image/avif',
+      }[path.extname(full).slice(1).toLowerCase()]
+      const mediaMime = {
+        mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', ogv: 'video/ogg',
+        mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', aac: 'audio/aac', flac: 'audio/flac',
+      }[path.extname(full).slice(1).toLowerCase()]
+      if (mediaMime && url.searchParams.get('raw') === '1') {
+        // stream with byte ranges so the native player can seek without loading the whole file
+        const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '')
+        let start = 0, end = st.size - 1
+        if (m) {
+          if (m[1] === '' && m[2] !== '') start = Math.max(0, st.size - Number(m[2]))
+          else { start = Number(m[1] || 0); if (m[2] !== '') end = Math.min(end, Number(m[2])) }
+          if (start > end || start >= st.size) {
+            res.writeHead(416, { 'content-range': `bytes */${st.size}` }); res.end(); return
+          }
+        }
+        res.writeHead(m ? 206 : 200, {
+          'content-type': mediaMime, 'accept-ranges': 'bytes', 'content-length': end - start + 1,
+          'cache-control': 'private, no-store',
+          ...(m ? { 'content-range': `bytes ${start}-${end}/${st.size}` } : {}),
+        })
+        if (req.method === 'HEAD') { res.end(); return }
+        const stream = createReadStream(full, { start, end })
+        stream.pipe(res)
+        req.on('close', () => stream.destroy())
+        return
+      }
+      if (mediaMime) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: true, data: { path: rel, media: true, mime: mediaMime, size: st.size, mtime: st.mtimeMs } }))
+        return
+      }
+      const maxSize = imageMime ? 8 * 1024 * 1024 : 512 * 1024
+      if (st.size > maxSize) throw new Error('file too large to preview')
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ ok: true, data: { path: rel, content: readFileSync(full, 'utf8'), mtime: st.mtimeMs } }))
+      const payload = imageMime
+        ? { path: rel, content: readFileSync(full).toString('base64'), encoding: 'base64', mime: imageMime, mtime: st.mtimeMs }
+        : { path: rel, content: readFileSync(full, 'utf8'), mtime: st.mtimeMs }
+      res.end(JSON.stringify({ ok: true, data: payload }))
     } catch (e) {
       res.writeHead(404, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ok: false, error: String(e.message || e) }))
@@ -977,8 +1334,7 @@ const server = http.createServer(async (req, res) => {
       const ids = (url.searchParams.get('ids') || '').split(',').map(Number).filter(Boolean)
       // anonymous MCP session has no project scope; map each id to its project
       const { base, token } = solo()
-      const plist = await fetch(base + '/api/processes', { headers: { authorization: `Bearer ${token}` } })
-      const procs = (await plist.json()).data?.processes || []
+      const procs = (await allProcesses()).data?.processes || []
       const byId = Object.fromEntries(procs.map(p => [p.id, p]))
       const out = {}
       await Promise.all(ids.map(async id => {
