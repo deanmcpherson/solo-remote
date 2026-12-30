@@ -28,8 +28,10 @@ function solo() {
   return { base: d.endpointBaseUrl, token: d.token }
 }
 
-// --- auth: PIN + passkeys, sessions with a sliding 20-minute activity window ---
-// auth.json holds the PIN, VAPID keys, registered passkeys, push subscriptions.
+// --- auth: passkeys, sessions with a sliding 20-minute activity window ---
+// auth.json holds the (legacy) PIN, VAPID keys, registered passkeys, push subscriptions.
+// PIN login is disabled: passkeys are the only way in. SOLO_REMOTE_PIN_LOGIN=1 in the
+// launchd plist re-enables it as a break-glass if every passkey is lost (needs Mac access).
 // Sessions are random tokens; they die after IDLE_MS without activity. Requests
 // marked x-interactive slide the window: the client sends it for touches/keys
 // and from its heartbeat while a call is active or a terminal is on screen.
@@ -52,6 +54,7 @@ saveAuth()
 const PUSH_CONTACT = process.env.PUSH_CONTACT || 'mailto:solo-remote@example.com'
 webpush.setVapidDetails(PUSH_CONTACT, auth.vapid.publicKey, auth.vapid.privateKey)
 
+const PIN_LOGIN = process.env.SOLO_REMOTE_PIN_LOGIN === '1'
 const IDLE_MS = Number(process.env.SOLO_REMOTE_IDLE_MS) || 20 * 60 * 1000
 const sessions = new Map()   // token -> lastInteractive ms
 function newSession() {
@@ -239,7 +242,11 @@ const LOGIN_PAGE_FILE = path.join(__dirname, 'login.html')
 function sendLogin(res, err = '') {
   // 200, not 401: Chrome's PWA installability checks reject non-OK start_url
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-  try { res.end(readFileSync(LOGIN_PAGE_FILE, 'utf8').replace('__ERR__', err)) }
+  try {
+    let page = readFileSync(LOGIN_PAGE_FILE, 'utf8').replace('__ERR__', err)
+    if (!PIN_LOGIN) page = page.replace(/<!--PIN-->[\s\S]*?<!--\/PIN-->/g, '')
+    res.end(page)
+  }
   catch { res.end('login.html missing') }
 }
 
@@ -650,6 +657,11 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/login' && req.method === 'POST') {
     const isJson = (req.headers['content-type'] || '').includes('json')
+    if (!PIN_LOGIN) {
+      const msg = 'PIN login is disabled — use your passkey'
+      if (isJson) { res.writeHead(403, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: msg })); return }
+      return sendLogin(res, msg)
+    }
     if (Date.now() < pinGuard.lockedUntil) {
       if (isJson) { res.writeHead(429, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'locked — try again in a minute' })); return }
       return sendLogin(res, 'locked — try again in a minute')
@@ -681,6 +693,7 @@ const server = http.createServer(async (req, res) => {
         allowCredentials: auth.credentials.map(c => ({ type: 'public-key', id: c.id })),
         userVerification: 'required',
         timeout: 60000,
+        pinLogin: PIN_LOGIN,
       },
     }))
     return
@@ -1461,5 +1474,7 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`Solo Remote listening on:`)
   console.log(`  http://localhost:${PORT}`)
   for (const ip of ips) console.log(`  http://${ip}:${PORT}   <- open this on your phone`)
-  console.log(`PIN: ${auth.pin}   (stored in ${AUTH_FILE}; delete that file to rotate)`)
+  console.log(PIN_LOGIN
+    ? `PIN login ENABLED (SOLO_REMOTE_PIN_LOGIN=1); PIN is in ${AUTH_FILE}`
+    : `PIN login disabled: passkeys only (${auth.credentials.length} registered). Break-glass: SOLO_REMOTE_PIN_LOGIN=1`)
 })

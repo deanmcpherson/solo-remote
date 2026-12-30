@@ -26,10 +26,12 @@ p.err { margin-top:12px; font-size:12px; min-height:1em; color:var(--err); }
 <main>
   <h1>▮ SOLO REMOTE</h1>
   <button id="pk" style="display:none" onclick="passkey()">unlock with passkey</button>
+<!--PIN-->
   <form method="POST" action="/login">
     <input name="pin" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="······" autofocus required>
     <button class="alt">unlock with pin</button>
   </form>
+  <!--/PIN-->
   <p class="err">__ERR__</p>
 </main>
 <script>
@@ -62,11 +64,12 @@ async function passkey() {
   } catch (e) { document.querySelector('.err').textContent = 'passkey failed: ' + e.message }
 }
 // show the passkey button when the browser supports it and one is registered
+if (!window.PublicKeyCredential) document.querySelector('.err').textContent ||= 'passkeys need the https (ts.net) address'
 if (window.PublicKeyCredential) {
   fetch('/webauthn/login-options').then(r => r.json()).then(({ data }) => {
     if (data.allowCredentials.length) {
       document.getElementById('pk').style.display = 'block'
-      passkey()  // try immediately; falls back to the visible buttons if dismissed
+      passkey()  // try immediately; the button retries if dismissed
     }
   }).catch(() => {})
 }

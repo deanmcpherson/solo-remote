@@ -742,13 +742,17 @@ function showLock() {
   $('lock').innerHTML = `<div class="box">
     <h2>▮ LOCKED</h2>
     <button id="lock-pk" style="display:none" onclick="lockPasskey()">unlock with passkey</button>
-    <input id="lock-pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="······"
-      onkeydown="if(event.key==='Enter')lockPin()">
-    <button class="alt" onclick="lockPin()">unlock with pin</button>
-    <div class="err" id="lock-err"></div>
+    <div id="lock-pinbox" style="display:none">
+      <input id="lock-pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="······"
+        onkeydown="if(event.key==='Enter')lockPin()">
+      <button class="alt" onclick="lockPin()">unlock with pin</button>
+    </div>
+    <div class="err" id="lock-err">${window.PublicKeyCredential ? '' : 'passkeys need the https (ts.net) address'}</div>
   </div>`
   $('lock').classList.add('open')
   fetch('/webauthn/login-options').then(r => r.json()).then(({ data }) => {
+    // PIN entry only exists when the server's break-glass flag is on
+    if (data.pinLogin) $('lock-pinbox').style.display = 'block'
     if (data.allowCredentials.length && window.PublicKeyCredential) {
       $('lock-pk').style.display = 'block'
       lockPasskey()
