@@ -71,6 +71,33 @@ function sessionFrom(req) {
   if (req.headers['x-interactive']) sessions.set(m[1], Date.now())
   return m[1]
 }
+setInterval(() => { const now = Date.now(); for (const [t, last] of sessions) if (now - last > IDLE_MS) sessions.delete(t) }, 60000).unref()
+
+// Cross-site guard for anything that changes state (and the terminal websocket).
+// SameSite=Lax isn't enough here: ts.net is a public suffix, so every machine in
+// the tailnet (and any Funnel page on one) is "same-site" with this app. Modern
+// browsers send Sec-Fetch-Site; older ones fall back to comparing Origin to Host.
+function crossSite(req) {
+  const sfs = req.headers['sec-fetch-site']
+  if (sfs) return sfs !== 'same-origin' && sfs !== 'none'
+  const origin = req.headers.origin
+  if (!origin || origin === 'null') return !!origin
+  try {
+    const o = new URL(origin)
+    const [hHost, hPort = ''] = String(req.headers.host || '').split(':')
+    const oPort = o.port || ''
+    const defaults = ['', '80', '443']
+    if (o.hostname !== hHost) return true
+    return oPort ? oPort !== hPort : !defaults.includes(hPort)
+  } catch { return true }
+}
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'content-security-policy': "frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+  'referrer-policy': 'no-referrer',
+}
+
 function setCookie(res, extra = {}) {
   const t = newSession()
   res.writeHead(extra.status || 303, {
@@ -654,6 +681,12 @@ setInterval(callTick, 600)
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v)
+  if (req.method !== 'GET' && req.method !== 'HEAD' && crossSite(req)) {
+    res.writeHead(403, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: false, error: 'cross-site request refused' }))
+    return
+  }
 
   if (url.pathname === '/login' && req.method === 'POST') {
     const isJson = (req.headers['content-type'] || '').includes('json')
@@ -861,10 +894,10 @@ const server = http.createServer(async (req, res) => {
         req.on('end', ok)
         req.on('error', err)
       })
-      mkdirSync(UPLOAD_DIR, { recursive: true })
+      mkdirSync(UPLOAD_DIR, { recursive: true, mode: 0o700 })
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-')
       const full = path.join(UPLOAD_DIR, `${stamp}-${name}`)
-      writeFileSync(full, Buffer.concat(chunks))
+      writeFileSync(full, Buffer.concat(chunks), { mode: 0o600 })
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ok: true, data: { path: full, size } }))
     } catch (e) {
@@ -1426,7 +1459,7 @@ function wsFrame(data) {
 
 server.on('upgrade', (req, socket) => {
   const url = new URL(req.url, 'http://x')
-  if (url.pathname !== '/ws-term' || !sessionFrom(req)) { socket.destroy(); return }
+  if (url.pathname !== '/ws-term' || crossSite(req) || !sessionFrom(req)) { socket.destroy(); return }
   const pid = Number(url.searchParams.get('pid'))
   const log = teePath(pid)
   let off = Number(url.searchParams.get('off') || 0)
@@ -1468,12 +1501,15 @@ server.on('upgrade', (req, socket) => {
   socket.on('data', d => { if (d.length && (d[0] & 0x0f) === 8) cleanup() })   // client close frame
 })
 
-server.listen(PORT, '0.0.0.0', () => {
+// loopback only: Tailscale serve proxies https://<mac>.ts.net to 127.0.0.1, and
+// the plain-http LAN address can't use passkeys anyway. SOLO_REMOTE_BIND overrides.
+const BIND = process.env.SOLO_REMOTE_BIND || '127.0.0.1'
+server.listen(PORT, BIND, () => {
   const ips = Object.values(networkInterfaces()).flat()
     .filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address)
-  console.log(`Solo Remote listening on:`)
-  console.log(`  http://localhost:${PORT}`)
-  for (const ip of ips) console.log(`  http://${ip}:${PORT}   <- open this on your phone`)
+  console.log(`Solo Remote listening on ${BIND}:${PORT}`)
+  if (BIND === '0.0.0.0') for (const ip of ips) console.log(`  http://${ip}:${PORT}`)
+  else console.log('  phone: the Tailscale https (ts.net) address')
   console.log(PIN_LOGIN
     ? `PIN login ENABLED (SOLO_REMOTE_PIN_LOGIN=1); PIN is in ${AUTH_FILE}`
     : `PIN login disabled: passkeys only (${auth.credentials.length} registered). Break-glass: SOLO_REMOTE_PIN_LOGIN=1`)

@@ -594,7 +594,49 @@ async function api(path, opts = {}) {
   if (!r.ok || j.ok === false) throw new Error(j.error?.message || j.error || ('HTTP ' + r.status))
   return j.data
 }
-const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
+const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+// a string argument inside an inline handler: onclick="f(${jsArg(x)})". HTML-escaping
+// alone can't protect a quoted JS string there (the browser decodes &#39; back to '
+// before the JS runs), so encode as a JS literal first, then HTML-escape that.
+const jsArg = s => esc(JSON.stringify(String(s ?? '')))
+// markdown → HTML is untrusted (repo files, todo/scratchpad text written by agents):
+// keep a whitelist of tags/attributes, drop everything executable. Parsing into a
+// <template> is inert — nothing loads or runs while we clean it.
+const SAFE_TAGS = new Set(('a abbr b blockquote br code del details div em h1 h2 h3 h4 h5 h6 hr i img input ins kbd li mark ol p pre q s small span strong sub summary sup table tbody td tfoot th thead tr u ul').split(' '))
+const DROP_TAGS = new Set(['script', 'style', 'iframe', 'frame', 'object', 'embed', 'form', 'textarea', 'select', 'button', 'link', 'meta', 'base', 'svg', 'math', 'template', 'noscript'])
+const SAFE_ATTRS = { '*': ['title', 'class', 'align', 'colspan', 'rowspan', 'open'], a: ['href'], img: ['src', 'alt', 'width', 'height'], ol: ['start'], input: ['type', 'checked', 'disabled'], code: ['class'], td: [], th: [] }
+function safeUrl(u, img) {
+  const v = String(u || '').trim()
+  if (/^(https?:|mailto:|#|\/(?!\/)|\.{0,2}\/|[^:]*$)/i.test(v)) return v
+  if (img && /^data:image\/(png|jpe?g|gif|webp|avif);/i.test(v)) return v
+  return null
+}
+function sanitizeHtml(html) {
+  const t = document.createElement('template')
+  t.innerHTML = html
+  const walk = node => {
+    for (const el of [...node.children]) {
+      const tag = el.tagName.toLowerCase()
+      if (DROP_TAGS.has(tag)) { el.remove(); continue }
+      if (!SAFE_TAGS.has(tag)) { walk(el); el.replaceWith(...el.childNodes); continue }
+      for (const at of [...el.attributes]) {
+        const name = at.name.toLowerCase()
+        const ok = (SAFE_ATTRS['*'].includes(name) || (SAFE_ATTRS[tag] || []).includes(name))
+        if (!ok) { el.removeAttribute(at.name); continue }
+        if (name === 'href' || name === 'src') {
+          const v = safeUrl(at.value, tag === 'img')
+          if (v == null) el.removeAttribute(at.name)
+        }
+      }
+      if (tag === 'input' && el.getAttribute('type') !== 'checkbox') { el.remove(); continue }
+      if (tag === 'input') el.setAttribute('disabled', '')
+      if (tag === 'a' && el.hasAttribute('href')) { el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener noreferrer') }
+      walk(el)
+    }
+  }
+  walk(t.content)
+  return t.innerHTML
+}
 const fmtUp = s => s == null ? '' : s < 90 ? s + 's' : s < 5400 ? Math.round(s / 60) + 'm' : (s / 3600).toFixed(1) + 'h'
 const online = ok => { $('conn').textContent = ok ? 'online' : 'offline'; $('conn').classList.toggle('err', !ok) }
 
@@ -952,8 +994,8 @@ async function renderHome() {
       : 'working · quiet ' + fmtUp(Math.round(age ?? s.last_output_seconds))
     return `
     <div class="card">
-      <div class="card-row" onclick="state.projectId=${a.projectId};openTerm(${a.id},'${esc(a.displayTitle || a.name)}',true,${a.pid || 0})"
-        oncontextmenu="event.preventDefault();procMenu(${a.id},'${esc(a.displayTitle || a.name)}','agent','${esc(a.status)}',${a.projectId},${a.pid || 0})">
+      <div class="card-row" onclick="state.projectId=${a.projectId};openTerm(${a.id},${jsArg(a.displayTitle || a.name)},true,${a.pid || 0})"
+        oncontextmenu="event.preventDefault();procMenu(${a.id},${jsArg(a.displayTitle || a.name)},'agent',${jsArg(a.status)},${a.projectId},${a.pid || 0})">
         <span class="dot ${esc(a.status)}"></span>
         <span class="p-meta">
           <div class="p-name">${a.pinned ? '<span title="pinned">📌</span> ' : ''}${esc(a.displayTitle || a.name)}</div>
@@ -974,15 +1016,15 @@ function procCard(x) {
   const label = x.displayTitle || x.displayName || x.title || x.name
   return `
   <div class="card" data-pid="${x.id}">
-    <div class="card-row" onclick="openTerm(${x.id},'${esc(label)}',${interactive},${x.pid || 0})"
-      oncontextmenu="event.preventDefault();procMenu(${x.id},'${esc(label)}','${x.kind}','${esc(x.status)}',${x.projectId},${x.pid || 0})">
+    <div class="card-row" onclick="openTerm(${x.id},${jsArg(label)},${interactive},${x.pid || 0})"
+      oncontextmenu="event.preventDefault();procMenu(${x.id},${jsArg(label)},'${x.kind}',${jsArg(x.status)},${x.projectId},${x.pid || 0})">
       <span class="dot ${esc(x.status)}"></span>
       <span class="p-meta">
         <div class="p-name">${esc(label)} <span style="color:var(--muted);font-weight:400">· ${esc(x.status)}</span></div>
         <div class="p-sub">${esc(x.command || x.kind)}</div>
       </span>
       <span class="p-right" style="text-align:right">${fmtUp(x.uptimeSeconds)}${x.lastResp != null ? `<div class="lastresp">↳ ${fmtUp(Math.round(x.lastResp))} ago</div>` : ''}</span>
-      ${showClose ? `<button class="x" onclick="event.stopPropagation();closeProc(${x.id},'${esc(x.name)}')">✕</button>` : ''}
+      ${showClose ? `<button class="x" onclick="event.stopPropagation();closeProc(${x.id},${jsArg(x.name)})">✕</button>` : ''}
     </div>
     <div class="btns">
       ${x.status === 'running'
@@ -1364,7 +1406,7 @@ async function loadFileChips(pid) {
       }).join('') +
       d.files.map(f => {
         const base = f.split('/').pop()
-        return `<button class="fchip" title="${esc(f)}" onclick="openFile(${pid},'${esc(f)}')">${ICONS.doc}${esc(base)}</button>`
+        return `<button class="fchip" title="${esc(f)}" onclick="openFile(${pid},${jsArg(f)})">${ICONS.doc}${esc(base)}</button>`
       }).join('')
   } catch {}
 }
@@ -1391,7 +1433,7 @@ async function openFile(src, rel) {
       body.innerHTML = `<div class="imgview"><img alt="${esc(rel)}"></div>`
       body.querySelector('img').src = `data:${d.mime};base64,${d.content}`
     } else if (ext === 'md') {
-      body.innerHTML = `<div class="mdview">${marked.parse(d.content)}</div>`
+      body.innerHTML = `<div class="mdview">${sanitizeHtml(marked.parse(d.content))}</div>`
     } else {
       body.innerHTML = `<pre class="codeview"><code></code></pre>`
       const code = body.querySelector('code')
@@ -1669,14 +1711,14 @@ async function renderFiles() {
   const crumbs = dir ? dir.split('/') : []
   const crumbHtml = `<div class="crumbs">
     <button onclick="state.fileDir='';refresh()">/</button>
-    ${crumbs.map((c, i) => `<button onclick="state.fileDir='${esc(crumbs.slice(0, i + 1).join('/'))}';refresh()">${esc(c)}</button>`).join('<span class="sep">/</span>')}
+    ${crumbs.map((c, i) => `<button onclick="state.fileDir=${jsArg(crumbs.slice(0, i + 1).join('/'))};refresh()">${esc(c)}</button>`).join('<span class="sep">/</span>')}
   </div>`
   $('main').innerHTML = crumbHtml + (d.entries.length ? d.entries.map(e => {
     const rel = dir ? dir + '/' + e.name : e.name
     return e.dir
-      ? `<div class="card"><div class="card-row" onclick="state.fileDir='${esc(rel)}';refresh()">
+      ? `<div class="card"><div class="card-row" onclick="state.fileDir=${jsArg(rel)};refresh()">
           ${ICONS.folder}<span class="p-meta"><div class="p-name">${esc(e.name)}</div></span></div></div>`
-      : `<div class="card"><div class="card-row" onclick="openFile('projectId=' + state.projectId, '${esc(rel)}')">
+      : `<div class="card"><div class="card-row" onclick="openFile('projectId=' + state.projectId, ${jsArg(rel)})">
           ${ICONS.doc}<span class="p-meta"><div class="p-name" style="font-weight:400">${esc(e.name)}</div></span>
           <span class="p-right">${fmtSize(e.size)}</span></div></div>`
   }).join('') : '<div class="empty">empty directory</div>')
@@ -1716,7 +1758,7 @@ function showCopyView(text, title) {
   cv.classList.add('open')
 }
 function md(text) {
-  try { return marked.parse(String(text ?? ''), { breaks: true }) } catch { return esc(text) }
+  try { return sanitizeHtml(marked.parse(String(text ?? ''), { breaks: true })) } catch { return esc(text) }
 }
 function fmtDate(s) {
   if (!s) return ''
@@ -1944,7 +1986,7 @@ function renderTodoView(t, comments, blockers) {
         ${t.lockedBy ? `<span class="chip">locked · ${esc(t.lockedBy)}</span>` : ''}
       </div>
       <div class="tv-chips">
-        ${(t.tags || []).map(x => `<button class="chip" onclick="removeTag(${t.id},'${esc(x).replace(/'/g, '&#39;')}')">${esc(x)} ✕</button>`).join('')}
+        ${(t.tags || []).map(x => `<button class="chip" onclick="removeTag(${t.id},${jsArg(x)})">${esc(x)} ✕</button>`).join('')}
         <button class="chip ghost" onclick="addTag(${t.id})">+ tag</button>
       </div>
       <div class="tv-body">${t.body ? `<div class="mdview">${md(t.body)}</div>` : `<div class="tv-none" onclick="editTodo(${t.id})">no description — tap to add one</div>`}</div>
@@ -2443,7 +2485,7 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition
 
 function callBtnHTML(id, pid, name) {
   const on = callUI.active && callUI.procId === id
-  return `<button class="act small" id="callbtn" data-pid="${pid}" data-name="${esc(name)}" onclick="${on ? 'callEnd()' : `callStart(${id},${pid},'${esc(name).replace(/'/g, '&#39;')}')`}">${on ? 'end call' : 'call'}</button>`
+  return `<button class="act small" id="callbtn" data-pid="${pid}" data-name="${esc(name)}" onclick="${on ? 'callEnd()' : `callStart(${id},${pid},${jsArg(name)})`}">${on ? 'end call' : 'call'}</button>`
 }
 function callRender() {
   const b = $('callbtn')
